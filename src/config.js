@@ -25,6 +25,9 @@ export function loadConfig(overrides = {}) {
     // Only set this when the origin accepts traffic from the CDN alone, otherwise it can be spoofed.
     clientIpHeader: (env.CLIENT_IP_HEADER || '').toLowerCase() || null,
     adminEmail: env.ADMIN_EMAIL || null,
+    // One-time link to make the first admin when no shell is available: /admin-bootstrap?token=...
+    // Works only while there is no admin at all. Remove the variable afterwards.
+    bootstrapAdminToken: env.BOOTSTRAP_ADMIN_TOKEN && env.BOOTSTRAP_ADMIN_TOKEN.length >= 24 ? env.BOOTSTRAP_ADMIN_TOKEN : null,
     // Public key (base64 SPKI, Ed25519) of the Cloudflare mail Worker that delivers mail to the site's inbox
     inboundMailPublicKey: env.INBOUND_MAIL_PUBLIC_KEY || null, // receives false-claim reports
     trustProxy: env.TRUST_PROXY ? (/^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY) : 'loopback',

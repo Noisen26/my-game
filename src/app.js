@@ -16,7 +16,7 @@ import { validateUrl } from './fetcher.js';
 import { buildNotice, platformFor, NOTICE_TYPES } from './takedown.js';
 import {
   createSessions, csrfCheck, securityHeaders, requireUser, safeNext,
-  hashPassword, verifyPassword, newToken, tokenHash,
+  hashPassword, verifyPassword, newToken, tokenHash, safeEqual,
 } from './security.js';
 import { optOutHeaders, blockAiBots, blockScriptsOnImages, rateLimit, robotsTxt, createSigner } from './antiscrape.js';
 import { layout, flash, notFound } from './views/layout.js';
@@ -600,6 +600,15 @@ export async function createApp(overrides = {}) {
   }));
 
   app.use('/dashboard', d);
+
+  // First admin without shell access (see BOOTSTRAP_ADMIN_TOKEN).
+  app.get('/admin-bootstrap', requireUser, (req, res) => {
+    const ok = cfg.bootstrapAdminToken && safeEqual(String(req.query.token || ''), cfg.bootstrapAdminToken);
+    if (!ok || db.one('SELECT COUNT(*) n FROM users WHERE is_admin = 1').n > 0) return render(req, res, { title: 'Not found', body: notFound() }, 404);
+    db.run('UPDATE users SET is_admin = 1 WHERE id = ?', req.user.id);
+    db.run('INSERT INTO admin_log (admin_id, action, target, note, created_at) VALUES (?, ?, ?, ?, ?)', req.user.id, 'admin.bootstrap', `@${req.user.handle}`, 'first admin via bootstrap link', now());
+    res.redirect(303, '/admin');
+  });
   app.use('/admin', createAdminRouter({ cfg, db, artworks, mailer, csrf, render, preview, thumb, ah, websearch, offenders, usage, discovery, inbox }));
 
   // ------------------------------------------------------------------ errors

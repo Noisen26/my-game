@@ -28,6 +28,23 @@ test('admin area is hidden from non-admins', async () => {
   assert.ok(!(await admin.text('/dashboard')).html.includes('href="/admin"'));
 });
 
+test('bootstrap link: needs the token, a signed-in user, and no existing admin', async () => {
+  const e = await startApp({ bootstrapAdminToken: 'x'.repeat(32) });
+  try {
+    const a = e.client();
+    await a.signup('first');
+    assert.equal((await a.get('/admin-bootstrap?token=wrong')).status, 404);
+    assert.equal((await e.client().get('/admin-bootstrap?token=' + 'x'.repeat(32))).status, 303, 'anonymous: sent to login');
+    assert.equal((await a.get('/admin-bootstrap?token=' + 'x'.repeat(32))).headers.get('location'), '/admin');
+    assert.equal(e.ctx.db.one(`SELECT is_admin FROM users WHERE handle = 'first'`).is_admin, 1);
+    const b = e.client();
+    await b.signup('second');
+    assert.equal((await b.get('/admin-bootstrap?token=' + 'x'.repeat(32))).status, 404, 'only while there is no admin');
+  } finally {
+    await e.stop();
+  }
+});
+
 test('admin rights are granted from the command line', () => {
   const run = (...args) => spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, DATA_DIR: env.dir }, encoding: 'utf8' });
   assert.match(run('grant', 'moderator@example.com').stdout, /Granted admin/);
