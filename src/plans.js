@@ -18,7 +18,7 @@ export const PLANS = {
     key: 'artist',
     name: 'Artist',
     rank: 1,
-    price: { monthly: 79, yearly: 790 },
+    price: { monthly: 8, yearly: 80 },
     artworks: 50,
     watches: 20,
     hot: 5,
@@ -30,7 +30,7 @@ export const PLANS = {
     key: 'studio',
     name: 'Studio',
     rank: 2,
-    price: { monthly: 199, yearly: 1990 },
+    price: { monthly: 19, yearly: 190 },
     artworks: 300,
     watches: 100,
     hot: 30,
@@ -66,5 +66,5 @@ export function syncPlan(db, userId) {
   return plan;
 }
 
-export const fmtPrice = (amount, currency = 'SEK') =>
-  new Intl.NumberFormat('en-GB', { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount);
+export const fmtPrice = (amount, currency = 'USD') =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount);

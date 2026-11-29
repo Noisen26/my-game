@@ -20,7 +20,7 @@ function features(p) {
 
 function planCard({ p, cfg, user, billing, csrf, interval, current }) {
   const price = p.price[interval];
-  const perMonth = interval === 'yearly' && price ? html`<span class="muted small">${fmtPrice(Math.round(price / 12), cfg.currency)} / month, billed yearly</span>` : '';
+  const perMonth = interval === 'yearly' && price ? html`<span class="muted small">${fmtPrice(Math.round((price / 12) * 100) / 100, cfg.currency)} / month, billed yearly</span>` : '';
   let action;
   if (p.key === 'free') action = user ? '' : html`<a class="btn btn-ghost btn-block" href="/signup">Start free</a>`;
   else if (current) action = html`<span class="badge badge-ok">Your plan</span>`;

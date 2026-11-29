@@ -57,7 +57,7 @@ issued under the same identity. Existing ones stay verifiable with the published
 
 ## Billing setup (Stripe)
 
-1. In Stripe, create the products **Artist** and **Studio**, each with a monthly and a yearly recurring price matching `src/plans.js` (SEK 79/790 and SEK 199/1,990). Put the four price IDs in `STRIPE_PRICE_*`.
+1. In Stripe, create the products **Artist** and **Studio**, each with a monthly and a yearly recurring price matching `src/plans.js` (USD 8/80 and USD 19/190). Put the four price IDs in `STRIPE_PRICE_*`.
 2. Add a webhook endpoint `https://<your domain>/stripe/webhook` with the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted` and `invoice.payment_failed`. Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
 3. Configure the **Customer Portal**: allow cancelling, updating the payment method and invoice history, and allow switching between the four prices.
 4. Set `STRIPE_SECRET_KEY`. Test everything with test-mode keys and the Stripe CLI (`stripe listen --forward-to localhost:3000/stripe/webhook`) before going live.

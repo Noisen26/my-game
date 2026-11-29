@@ -51,7 +51,7 @@ export function loadConfig(overrides = {}) {
       artist: { monthly: env.STRIPE_PRICE_ARTIST_MONTHLY || null, yearly: env.STRIPE_PRICE_ARTIST_YEARLY || null },
       studio: { monthly: env.STRIPE_PRICE_STUDIO_MONTHLY || null, yearly: env.STRIPE_PRICE_STUDIO_YEARLY || null },
     },
-    currency: env.CURRENCY || 'SEK',
+    currency: env.CURRENCY || 'USD',
     // During a beta, every new account gets this plan for free (e.g. "artist").
     signupPlan: env.BETA_PLAN || null,
     previewMaxPx: 1000,
