@@ -46,6 +46,13 @@ export function layout(ctx, { title, body, description = '', wide = false }) {
 <meta name="description" content="${description || `${cfg.siteName} protects artists' work from AI scraping and print-on-demand theft.`}">
 <title>${title ? `${title} · ${cfg.siteName}` : cfg.siteName}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<meta property="og:site_name" content="${cfg.siteName}">
+<meta property="og:title" content="${title ? `${title} · ${cfg.siteName}` : `${cfg.siteName}: show your art, keep it yours`}">
+<meta property="og:description" content="${description || `${cfg.siteName} protects artists' work from AI scraping and print-on-demand theft.`}">
+<meta property="og:image" content="${cfg.baseUrl}/static/img/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>

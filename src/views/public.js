@@ -1,4 +1,4 @@
-import { html, fmtDate, fmtDay } from '../html.js';
+import { html, raw, fmtDate, fmtDay } from '../html.js';
 import { csrfField, pageHead, errorBlock } from './layout.js';
 
 export const artCard = (a, src, extra = '') => html`
@@ -11,9 +11,13 @@ export const artCard = (a, src, extra = '') => html`
   </div>
 </a>`;
 
+const ICONS = {lock: `<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.2"/>`, block: `<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>`, cert: `<circle cx="12" cy="9" r="6"/><path d="M9.2 9.2l1.9 1.9 3.7-3.8"/><path d="M8.5 14.2L7 22l5-2.6 5 2.6-1.5-7.8"/>`, search: `<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>`, flag: `<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>`, fingerprint: `<path d="M12 3a8 8 0 0 0-8 8v2"/><path d="M20 13v-2a8 8 0 0 0-4-6.9"/><path d="M8 20c1-2 1.5-4 1.5-7a2.5 2.5 0 0 1 5 0c0 3-.4 5.6-1.5 8"/><path d="M5 17c.7-1.3 1-2.6 1-4"/><path d="M18 17c.3-1.2.5-2.6.5-4"/>`};
+const icon = (name) =>
+  raw(`<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`);
+
 const feature = (icon, title, text) => html`
 <div class="feature">
-  <div class="feature-icon" aria-hidden="true">${icon}</div>
+  <div class="feature-icon">${icon}</div>
   <h3>${title}</h3>
   <p>${text}</p>
 </div>`;
@@ -31,20 +35,27 @@ export function home({ cfg, recent, thumb, user }) {
       <a class="btn btn-lg btn-ghost" href="/how-it-works">How it works</a>
     </div>
   </div>
-  <div class="hero-art" aria-hidden="true">
-    <div class="hero-frame">
-      <div class="hero-wm">© YOUR NAME · ${cfg.host}</div>
+  <figure class="hero-art">
+    <div class="hero-pair">
+      <div class="hero-original">
+        <img src="/static/img/hero-original.jpg" width="400" height="500" alt="An original painting of a sunset over a fjord" draggable="false">
+        <span class="hero-label">Your original<br><small>stays private</small></span>
+      </div>
+      <div class="hero-preview">
+        <img src="/static/img/hero-preview.jpg" width="640" height="800" alt="The same painting as ARTGUARD shows it: smaller, watermarked across the whole image with the artist's name and link" draggable="false">
+        <span class="hero-label">What visitors and scrapers get<br><small>max 1000 px · watermarked · link expires in 10 min</small></span>
+      </div>
     </div>
-  </div>
+  </figure>
 </section>
 
 <section class="features">
-  ${feature('◐', 'Never expose the original', 'Your full-resolution file is stored privately and never served. Visitors only ever see a downscaled, watermarked preview that is useless for printing.')}
-  ${feature('✕', 'Blocks AI scrapers', 'Known AI crawlers are refused, every image URL expires within minutes, and a machine-readable legal reservation forbids text and data mining of your work.')}
-  ${feature('✓', 'Proof you made it first', 'Each registration gets a cryptographically signed certificate and a timestamp anchored in the Bitcoin blockchain through OpenTimestamps, independent of us.')}
-  ${feature('⌕', 'Finds the copies', 'Add shop and listing pages to your monitor. We re-scan them daily, recognise your work even when resized, recoloured or shown in a frame, and alert you.')}
-  ${feature('⚑', 'One-click takedowns', 'Every match comes with a ready-to-send DMCA or EU Digital Services Act notice and a direct link to the right marketplace form.')}
-  ${feature('◇', 'Anti claim-jacking', 'Nobody can register a work that is already registered by another artist, and anyone can report a false claim.')}
+  ${feature(icon('lock'), 'Never expose the original', 'Your full-resolution file is stored privately and never served. Visitors only ever see a downscaled, watermarked preview that is useless for printing.')}
+  ${feature(icon('block'), 'Blocks AI scrapers', 'Known AI crawlers are refused, every image URL expires within minutes, and a machine-readable legal reservation forbids text and data mining of your work.')}
+  ${feature(icon('cert'), 'Proof you made it first', 'Each registration gets a cryptographically signed certificate and a timestamp anchored in the Bitcoin blockchain through OpenTimestamps, independent of us.')}
+  ${feature(icon('search'), 'Finds the copies', 'Add shop and listing pages to your monitor. We re-scan them daily, recognise your work even when resized, recoloured or shown in a frame, and alert you.')}
+  ${feature(icon('flag'), 'One-click takedowns', 'Every match comes with a ready-to-send DMCA or EU Digital Services Act notice and a direct link to the right marketplace form.')}
+  ${feature(icon('fingerprint'), 'Anti claim-jacking', 'Nobody can register a work that is already registered by another artist, and anyone can report a false claim.')}
 </section>
 
 ${recent.length

@@ -131,6 +131,7 @@ src/
   views/          HTML views
 public/           CSS, progressive-enhancement JS, favicon
 scripts/admin.js  grant/revoke admin rights
+scripts/build-assets.js  builds the site's own images (hero, social card) from SVG: npm run assets
 test/             unit and integration tests (fake shop and fake OTS calendar)
 ```
 
