@@ -25,8 +25,9 @@ export default {
       headers: {
         'content-type': 'message/rfc822',
         'user-agent': 'ARTGUARD-Mail-Worker/1.0',
-        'x-mail-from': message.from,
-        'x-mail-to': message.to,
+        // Percent-encoded: HTTP headers cannot carry non-Latin-1 addresses (e.g. 用户@example.cn).
+        'x-mail-from': encodeURIComponent(message.from),
+        'x-mail-to': encodeURIComponent(message.to),
         'x-artguard-timestamp': String(ts),
         'x-artguard-signature': signature,
       },

@@ -92,7 +92,7 @@ ${pageHead('How it works', 'What we do to protect your work, and what no service
   <ul>
     <li>known AI and dataset crawlers (GPTBot, CCBot, Bytespider, img2dataset and others) are refused;</li>
     <li>image URLs are signed and expire after ten minutes, so they cannot be hot-linked from a shop or collected into a dataset;</li>
-    <li>scripting clients and headless browsers are blocked from image URLs, and each visitor is rate-limited;</li>
+    <li>image links only work in a browser that has opened the page, scripting clients and headless browsers are refused, and each visitor is rate-limited. That slows bulk downloading down a lot, though anyone can still screenshot what they see, which is why only a small, watermarked preview is ever shown;</li>
     <li>every response carries <code>robots</code>, <code>X-Robots-Tag: noai</code> and TDMRep reservations. Under Art. 4(3) of the EU DSM Directive, an explicit machine-readable reservation means the text-and-data-mining exception does not apply to your work.</li>
   </ul>
 

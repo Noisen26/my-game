@@ -150,6 +150,10 @@ export async function createApp(overrides = {}) {
     (req, res) => {
       const { id } = req.params;
       if (!canSee(req, artworks.get(id)) || !signer.verify(id, req.query.exp, req.query.sig, kind)) return res.status(403).end();
+      // Images are only served to a browser that has opened one of our pages (it carries the
+      // csrf cookie set there) and asks for an image or opens it directly.
+      const dest = req.get('sec-fetch-dest');
+      if (!/(^|;\s*)csrf=/.test(req.headers.cookie || '') || (dest && !['image', 'document'].includes(dest))) return res.status(403).end();
       res.set({
         'Content-Type': 'image/jpeg',
         'Cache-Control': 'private, max-age=600',

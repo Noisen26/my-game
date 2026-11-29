@@ -68,9 +68,19 @@ test('forged, tampered and stale deliveries are refused and bounced', async () =
   assert.equal(env.ctx.db.one('SELECT COUNT(*) n FROM inbox').n, before);
 });
 
+test('a replayed delivery is not stored twice; non-Latin-1 addresses do not crash the Worker', async () => {
+  const before = env.ctx.db.one('SELECT COUNT(*) n FROM inbox').n;
+  const raw = email({ subject: 'Replay me' });
+  assert.equal(await deliver(raw), null);
+  assert.equal(await deliver(raw), null);
+  assert.equal(env.ctx.db.one('SELECT COUNT(*) n FROM inbox').n, before + 1);
+  assert.equal(await deliver(email({ subject: 'Unicode sender', from: '用户 <用户@example.cn>' }), { mailFrom: '用户@example.cn' }), null);
+  assert.equal(env.ctx.db.one(`SELECT from_addr FROM inbox WHERE subject = 'Unicode sender'`).from_addr, '用户@example.cn');
+});
+
 test('admins read, reply, archive; others cannot see the inbox', async () => {
   const overview = (await admin.text('/admin')).html;
-  assert.match(overview, /Inbox \(2\)/);
+  assert.match(overview, /Inbox \(\d+\)/);
   const list = (await admin.text('/admin/inbox')).html;
   assert.match(list, /Question about my registration/);
   assert.match(list, /Replies cannot be sent yet/);
@@ -82,6 +92,10 @@ test('admins read, reply, archive; others cannot see the inbox', async () => {
   const raw = await admin.get(`/admin/inbox/${id}/raw`);
   assert.equal(raw.headers.get('content-type'), 'message/rfc822');
 
+  const before = env.ctx.db.one('SELECT replied_at FROM inbox WHERE id = ?', id).replied_at;
+  assert.equal((await admin.post(`/admin/inbox/${id}/reply`, { body: 'not sent' })).headers.get('location'), `/admin/inbox/${id}?msg=reply-failed`);
+  assert.equal(env.ctx.db.one('SELECT replied_at FROM inbox WHERE id = ?', id).replied_at, before, 'not marked as replied without outgoing mail');
+  env.ctx.mailer.configured = true; // pretend SMTP is set up; the test mailer still only records the message
   await admin.post(`/admin/inbox/${id}/reply`, { body: 'Yes, each edition can be registered separately.' });
   const sent = env.ctx.mailer.outbox.at(-1);
   assert.equal(sent.to, 'mika@example.org');

@@ -200,6 +200,9 @@ const MIGRATIONS = [
   // 8: matching v2 signatures; consent provenance for granted plans
   `ALTER TABLE artworks ADD COLUMN sig TEXT;
   ALTER TABLE users ADD COLUMN comp_source TEXT;`,
+  // 9: inbox de-duplication
+  `ALTER TABLE inbox ADD COLUMN raw_sha256 TEXT;
+  CREATE INDEX inbox_raw ON inbox(raw_sha256);`,
 ];
 
 export function openDb(dataDir) {

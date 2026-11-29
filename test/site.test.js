@@ -155,6 +155,9 @@ describe('artworks', () => {
 
   test('public image is a small watermarked JPEG with copyright EXIF; original is never served', async () => {
     const c = env.client();
+    assert.equal((await c.get(imgSrc(page))).status, 403, 'not without having opened a page (no csrf cookie)');
+    await c.get(`/a/${artId}`);
+    assert.equal((await c.req(imgSrc(page), { headers: { 'sec-fetch-dest': 'script' } })).status, 403, 'only as an image or a document');
     const r = await c.get(imgSrc(page));
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('cross-origin-resource-policy'), 'same-origin');

@@ -256,7 +256,7 @@ ${rows.length
           <td><a href="/admin/inbox/${m.id}">${m.from_name || m.from_addr}</a>${m.from_name ? html`<div class="small muted">${m.from_addr}</div>` : ''}</td>
           <td><a href="/admin/inbox/${m.id}">${m.subject}</a>${m.replied_at ? html` <span class="badge badge-ok">Replied</span>` : ''}
             <div class="small muted trunc">${m.body.slice(0, 140)}</div></td>
-          <td class="small">${m.mailbox}@</td>
+          <td class="small">${m.to_addr}</td>
           <td class="nowrap small">${fmtDate(m.received_at)}</td>
         </tr>`,
       )}</tbody></table></div>`

@@ -26,13 +26,21 @@ export function createInbox({ db, cfg, mailer, log = console }) {
 
   const signedPayload = (ts, raw, from, to) => `${ts}.${createHash('sha256').update(raw).digest('hex')}.${from}.${to}`;
 
+  const hdr = (req, name) => {
+    try {
+      return decodeURIComponent(req.get(name) || '');
+    } catch {
+      return req.get(name) || '';
+    }
+  };
+
   function verifyRequest(req, raw) {
     if (!publicKey) return false;
     const ts = Number(req.get('x-artguard-timestamp'));
     const sig = req.get('x-artguard-signature') || '';
     if (!ts || Math.abs(Date.now() / 1000 - ts) > MAX_SKEW_SEC) return false;
     try {
-      return verify(null, Buffer.from(signedPayload(ts, raw, req.get('x-mail-from') || '', req.get('x-mail-to') || '')), publicKey, Buffer.from(sig, 'base64'));
+      return verify(null, Buffer.from(signedPayload(ts, raw, hdr(req, 'x-mail-from'), hdr(req, 'x-mail-to'))), publicKey, Buffer.from(sig, 'base64'));
     } catch {
       return false;
     }
@@ -64,7 +72,12 @@ export function createInbox({ db, cfg, mailer, log = console }) {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (!raw.length || !verifyRequest(req, raw)) return res.status(401).json({ error: 'bad signature' });
     try {
-      const id = await receive({ raw, envelopeFrom: req.get('x-mail-from'), envelopeTo: req.get('x-mail-to') });
+      // A replayed delivery (same bytes within a day) is acknowledged but not stored twice.
+      const rawSha = createHash('sha256').update(raw).digest('hex');
+      const dup = db.one('SELECT id FROM inbox WHERE raw_sha256 = ? AND received_at > ?', rawSha, new Date(Date.now() - 864e5).toISOString());
+      if (dup) return res.json({ ok: true, id: dup.id, duplicate: true });
+      const id = await receive({ raw, envelopeFrom: hdr(req, 'x-mail-from'), envelopeTo: hdr(req, 'x-mail-to') });
+      db.run('UPDATE inbox SET raw_sha256 = ? WHERE id = ?', rawSha, id);
       res.json({ ok: true, id });
     } catch (e) {
       log.error?.('[inbox] could not store message:', e.message);
@@ -73,6 +86,7 @@ export function createInbox({ db, cfg, mailer, log = console }) {
   }
 
   async function reply(id, adminUser, text) {
+    if (!mailer.configured) throw new Error('Outgoing mail is not configured');
     const m = db.one('SELECT * FROM inbox WHERE id = ?', id);
     if (!m) throw new Error('Message not found');
     const to = m.reply_to || m.from_addr;
