@@ -203,6 +203,16 @@ const MIGRATIONS = [
   // 9: inbox de-duplication
   `ALTER TABLE inbox ADD COLUMN raw_sha256 TEXT;
   CREATE INDEX inbox_raw ON inbox(raw_sha256);`,
+  // 10: sign in with Google
+  `ALTER TABLE users ADD COLUMN google_sub TEXT;
+  CREATE UNIQUE INDEX users_google ON users(google_sub) WHERE google_sub IS NOT NULL;
+  ALTER TABLE sessions ADD COLUMN reauth_at INTEGER;
+  CREATE TABLE oauth_states (
+    token_hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );`,
 ];
 
 export function openDb(dataDir) {

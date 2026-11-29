@@ -15,7 +15,7 @@ import { validateUrl } from './fetcher.js';
 import { buildNotice, platformFor, NOTICE_TYPES } from './takedown.js';
 import {
   createSessions, csrfCheck, securityHeaders, requireUser, safeNext,
-  hashPassword, verifyPassword, newToken, tokenHash, safeEqual,
+  hashPassword, verifyPassword, newToken, tokenHash, safeEqual, parseCookies,
 } from './security.js';
 import { optOutHeaders, blockAiBots, blockScriptsOnImages, rateLimit, robotsTxt, createSigner } from './antiscrape.js';
 import { layout, flash, notFound } from './views/layout.js';
@@ -30,6 +30,7 @@ import { createDiscovery } from './discovery.js';
 import { createBilling } from './billing.js';
 import { createEmailVerification } from './emailverify.js';
 import { createInbox } from './inbox.js';
+import { createGoogle } from './google.js';
 import { PLANS, planOf, syncPlan } from './plans.js';
 import * as billView from './views/billing.js';
 
@@ -70,6 +71,7 @@ export async function createApp(overrides = {}) {
   }
   const emailVerify = createEmailVerification({ db, cfg, mailer });
   const inbox = createInbox({ db, cfg, mailer, log: quietLog });
+  const google = createGoogle({ db, cfg });
   monitor.addJob(() => artworks.backfillSignatures());
   monitor.addJob(() => offenders.scanDue());
   monitor.addJob(() => discovery.checkTrending());
@@ -273,26 +275,39 @@ export async function createApp(overrides = {}) {
   });
 
   // ------------------------------------------------------------------ auth
-  app.get('/signup', (req, res) => (req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, beta: !!cfg.signupPlan }) })));
-  app.post('/signup', authLimit, csrf, ah(async (req, res) => {
-    const values = { display_name: str(req.body.display_name, 80), handle: str(req.body.handle, 30), email: str(req.body.email, 200).toLowerCase() };
-    const password = typeof req.body.password === 'string' ? req.body.password : '';
-    const fail = (error) => render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, error, values, beta: !!cfg.signupPlan }) }, 400);
-    if (!values.display_name) return fail('Enter your artist name.');
-    if (!HANDLE_RE.test(values.handle)) return fail('Your profile address can use 3–30 letters, numbers, - or _.');
-    if (RESERVED.has(values.handle.toLowerCase())) return fail('That profile address is reserved. Choose another one.');
-    if (!EMAIL_RE.test(values.email)) return fail('Enter a valid e-mail address.');
-    if (password.length < 10 || password.length > 200) return fail('Your password must be at least 10 characters.');
-    if (req.body.terms !== '1') return fail('You need to accept the terms.');
-    if (db.one('SELECT 1 FROM users WHERE handle = ?', values.handle)) return fail('That profile address is taken.');
-    if (db.one('SELECT 1 FROM users WHERE email = ?', values.email)) return fail('An account with that e-mail already exists. Try signing in.');
+  /** Checks the public profile fields shared by both ways of signing up. Returns an error message or null. */
+  const profileError = (values) => {
+    if (!values.display_name) return 'Enter your artist name.';
+    if (!HANDLE_RE.test(values.handle)) return 'Your profile address can use 3–30 letters, numbers, - or _.';
+    if (RESERVED.has(values.handle.toLowerCase())) return 'That profile address is reserved. Choose another one.';
+    if (db.one('SELECT 1 FROM users WHERE handle = ?', values.handle)) return 'That profile address is taken.';
+    return null;
+  };
+  const createAccount = ({ email, passwordHash, handle, displayName, verified = false, googleSub = null }) => {
     const comp = PLANS[cfg.signupPlan] ? cfg.signupPlan : null;
     const r = db.run(
-      'INSERT INTO users (email, password_hash, handle, display_name, created_at, comp_plan, comp_source) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      values.email, await hashPassword(password), values.handle, values.display_name, now(), comp, comp ? 'beta' : null,
+      `INSERT INTO users (email, password_hash, handle, display_name, created_at, comp_plan, comp_source, email_verified_at, google_sub)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      email, passwordHash, handle, displayName, now(), comp, comp ? 'beta' : null, verified ? now() : null, googleSub,
     );
     const userId = Number(r.lastInsertRowid);
     syncPlan(db, userId);
+    return userId;
+  };
+  const googleOn = () => google.enabled;
+
+  app.get('/signup', (req, res) => (req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, beta: !!cfg.signupPlan, google: googleOn() }) })));
+  app.post('/signup', authLimit, csrf, ah(async (req, res) => {
+    const values = { display_name: str(req.body.display_name, 80), handle: str(req.body.handle, 30), email: str(req.body.email, 200).toLowerCase() };
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    const fail = (error) => render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, error, values, beta: !!cfg.signupPlan, google: googleOn() }) }, 400);
+    if (!EMAIL_RE.test(values.email)) return fail('Enter a valid e-mail address.');
+    if (password.length < 10 || password.length > 200) return fail('Your password must be at least 10 characters.');
+    if (req.body.terms !== '1') return fail('You need to accept the terms.');
+    const err = profileError(values);
+    if (err) return fail(err);
+    if (db.one('SELECT 1 FROM users WHERE email = ?', values.email)) return fail('An account with that e-mail already exists. Try signing in.');
+    const userId = createAccount({ email: values.email, passwordHash: await hashPassword(password), handle: values.handle, displayName: values.display_name });
     await emailVerify.send(db.one('SELECT * FROM users WHERE id = ?', userId));
     sessions.login(res, userId);
     res.redirect(303, '/dashboard?msg=welcome');
@@ -310,19 +325,118 @@ export async function createApp(overrides = {}) {
   );
 
   app.get('/login', (req, res) =>
-    req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: safeNext(req.query.next) }) }),
+    req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: safeNext(req.query.next), google: googleOn(), error: req.query.google === 'failed' ? 'Signing in with Google did not work. Try again, or sign in with your password.' : '' }) }),
   );
   app.post('/login', authLimit, csrf, ah(async (req, res) => {
     const email = str(req.body.email, 200).toLowerCase();
     const user = db.one('SELECT * FROM users WHERE email = ?', email);
     const ok = user ? await verifyPassword(String(req.body.password || ''), user.password_hash) : (await hashPassword('timing-equaliser'), false);
     if (!ok)
-      return render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: safeNext(req.body.next), email, error: 'Wrong e-mail or password.' }) }, 401);
+      return render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: safeNext(req.body.next), email, google: googleOn(),
+        error: user && !user.password_hash && user.google_sub ? 'This account signs in with Google. Use “Continue with Google” below, or set a password with “Forgot your password?”.' : 'Wrong e-mail or password.' }) }, 401);
     if (user.suspended_at)
-      return render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: '/dashboard', email, error: 'This account has been suspended. Contact support if you think this is a mistake.' }) }, 403);
+      return render(req, res, { title: 'Sign in', body: auth.loginPage({ csrf: req.csrf, next: '/dashboard', email, google: googleOn(), error: 'This account has been suspended. Contact support if you think this is a mistake.' }) }, 403);
     sessions.login(res, user.id);
     res.redirect(303, safeNext(req.body.next));
   }));
+
+  // ------------------------------------------------------------------ Google
+  const G_STATE = 'gstate';
+  const G_PENDING = 'gpending';
+  const loginFailed = (res) => res.redirect(303, '/login?google=failed');
+  app.get('/auth/google', authLimit, (req, res) => {
+    if (!google.enabled) return render(req, res, { title: 'Not found', body: notFound() }, 404);
+    const intent = req.user && ['link', 'confirm'].includes(req.query.intent) ? req.query.intent : 'login';
+    const { url, state } = google.start({
+      intent,
+      next: intent === 'login' ? safeNext(req.query.next) : '/dashboard/settings',
+      userId: req.user?.id ?? null,
+      loginHint: intent === 'confirm' ? req.user.email : '',
+    });
+    res.append('Set-Cookie', sessions.cookie(G_STATE, state, 600));
+    res.redirect(303, url);
+  });
+  app.get('/auth/google/callback', authLimit, ah(async (req, res) => {
+    if (!google.enabled) return render(req, res, { title: 'Not found', body: notFound() }, 404);
+    const cookies = parseCookies(req.headers.cookie);
+    res.append('Set-Cookie', sessions.cookie(G_STATE, '', 0));
+    if (req.query.error) return res.redirect(303, req.user ? '/dashboard/settings' : '/login');
+    let result;
+    try {
+      result = await google.finish({ state: req.query.state, cookieState: cookies[G_STATE], code: req.query.code });
+    } catch (e) {
+      quietLog.warn?.(`[google] sign-in failed: ${e.message}`);
+      return req.user ? res.redirect(303, '/dashboard/settings?msg=google-failed') : loginFailed(res);
+    }
+    const { saved, profile } = result;
+    const bySub = db.one('SELECT * FROM users WHERE google_sub = ?', profile.sub);
+
+    if (saved.intent === 'confirm' || saved.intent === 'link') {
+      if (!req.user || req.user.id !== saved.userId) return loginFailed(res);
+      if (saved.intent === 'confirm') {
+        if (req.user.google_sub !== profile.sub) return res.redirect(303, '/dashboard/settings?msg=google-other-account');
+        sessions.markReauth(req);
+        return res.redirect(303, '/dashboard/settings?msg=google-confirmed');
+      }
+      if (bySub && bySub.id !== req.user.id) return res.redirect(303, '/dashboard/settings?msg=google-in-use');
+      db.run('UPDATE users SET google_sub = ? WHERE id = ?', profile.sub, req.user.id);
+      return res.redirect(303, '/dashboard/settings?msg=google-linked');
+    }
+
+    if (!profile.emailVerified || !EMAIL_RE.test(profile.email)) return res.redirect(303, '/login?msg=google-unverified');
+    let user = bySub;
+    if (!user) {
+      const byEmail = db.one('SELECT * FROM users WHERE email = ?', profile.email);
+      if (byEmail?.google_sub) return res.redirect(303, '/login?msg=google-other-account');
+      if (byEmail) {
+        // Google has confirmed that this person controls the address. If our own account for it was never
+        // confirmed, someone else may have created it with a password, so that password stops working.
+        db.tx(() => {
+          if (!byEmail.email_verified_at) {
+            db.run(`UPDATE users SET password_hash = '', email_verified_at = ? WHERE id = ?`, now(), byEmail.id);
+            sessions.logoutEverywhere(byEmail.id);
+          }
+          db.run('UPDATE users SET google_sub = ? WHERE id = ?', profile.sub, byEmail.id);
+        });
+        user = db.one('SELECT * FROM users WHERE id = ?', byEmail.id);
+      }
+    }
+    if (user) {
+      if (user.suspended_at) return res.redirect(303, '/login?msg=account-suspended');
+      if (req.user) sessions.logout(req, res);
+      sessions.login(res, user.id);
+      return res.redirect(303, safeNext(saved.next));
+    }
+    // New person: choose a profile address and accept the terms first.
+    res.append('Set-Cookie', sessions.cookie(G_PENDING, google.savePending(profile, saved.next), 1800));
+    res.redirect(303, '/signup/google');
+  }));
+  const pendingView = (req, res, values, error, status = 200) =>
+    render(req, res, { title: 'Sign up', body: auth.googleSignupPage({ csrf: req.csrf, email: values.email, values, error, beta: !!cfg.signupPlan }) }, status);
+  app.get('/signup/google', (req, res) => {
+    const p = google.pending(parseCookies(req.headers.cookie)[G_PENDING]);
+    if (!p) return res.redirect(303, '/signup');
+    const suggestion = p.email.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 30);
+    pendingView(req, res, { email: p.email, display_name: p.name, handle: suggestion.length >= 3 && !db.one('SELECT 1 FROM users WHERE handle = ?', suggestion) ? suggestion : '' });
+  });
+  app.post('/signup/google', authLimit, csrf, (req, res) => {
+    const token = parseCookies(req.headers.cookie)[G_PENDING];
+    const p = google.pending(token);
+    if (!p) return res.redirect(303, '/signup');
+    const values = { email: p.email, display_name: str(req.body.display_name, 80), handle: str(req.body.handle, 30) };
+    if (req.body.terms !== '1') return pendingView(req, res, values, 'You need to accept the terms.', 400);
+    const err = profileError(values);
+    if (err) return pendingView(req, res, values, err, 400);
+    if (db.one('SELECT 1 FROM users WHERE email = ? OR google_sub = ?', p.email, p.sub)) {
+      google.takePending(token);
+      return res.redirect(303, '/login?msg=google-exists');
+    }
+    google.takePending(token);
+    const userId = createAccount({ email: p.email, passwordHash: '', handle: values.handle, displayName: values.display_name, verified: true, googleSub: p.sub });
+    res.append('Set-Cookie', sessions.cookie(G_PENDING, '', 0));
+    sessions.login(res, userId);
+    res.redirect(303, '/dashboard?msg=welcome');
+  });
 
   app.post('/logout', csrf, (req, res) => {
     sessions.logout(req, res);
@@ -555,8 +669,19 @@ export async function createApp(overrides = {}) {
   });
 
   // settings
-  d.get('/settings', (req, res) => dash_(req, res, 'Settings', dash.settingsPage({ csrf: req.csrf, user: req.user, pendingEmail: emailVerify.pendingEmail(req.user.id) })));
-  const settingsFail = (req, res, error) => dash_(req, res, 'Settings', dash.settingsPage({ csrf: req.csrf, user: req.user, error, pendingEmail: emailVerify.pendingEmail(req.user.id) }), 400);
+  const REAUTH_MS = 10 * 60e3;
+  const recentlyConfirmed = (u) => !!u.session_reauth_at && Date.now() - u.session_reauth_at < REAUTH_MS;
+  /** Password accounts confirm with their password; Google-only accounts by signing in with Google again. */
+  const confirmIdentity = async (u, password) => (u.password_hash ? verifyPassword(String(password || ''), u.password_hash) : recentlyConfirmed(u));
+  const settingsView = (req, error) =>
+    dash.settingsPage({ csrf: req.csrf, user: req.user, error, pendingEmail: emailVerify.pendingEmail(req.user.id), google: googleOn(), confirmed: recentlyConfirmed(req.user) });
+  d.get('/settings', (req, res) => dash_(req, res, 'Settings', settingsView(req)));
+  const settingsFail = (req, res, error) => dash_(req, res, 'Settings', settingsView(req, error), 400);
+  d.post('/settings/google/unlink', authLimit, csrf, (req, res) => {
+    if (!req.user.password_hash) return settingsFail(req, res, 'Set a password first, otherwise you could not sign in any more.');
+    db.run('UPDATE users SET google_sub = NULL WHERE id = ?', req.user.id);
+    res.redirect(303, '/dashboard/settings?msg=google-unlinked');
+  });
   d.post('/settings/profile', csrf, (req, res) => {
     const name = str(req.body.display_name, 80);
     const website = str(req.body.website, 200);
@@ -571,7 +696,8 @@ export async function createApp(overrides = {}) {
   });
   d.post('/settings/password', authLimit, csrf, ah(async (req, res) => {
     const pw = typeof req.body.password === 'string' ? req.body.password : '';
-    if (!(await verifyPassword(String(req.body.current || ''), req.user.password_hash))) return settingsFail(req, res, 'Your current password is wrong.');
+    if (!(await confirmIdentity(req.user, req.body.current)))
+      return settingsFail(req, res, req.user.password_hash ? 'Your current password is wrong.' : 'Confirm with Google first, then set your password within 10 minutes.');
     if (pw.length < 10 || pw.length > 200) return settingsFail(req, res, 'Your new password must be at least 10 characters.');
     db.run('UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(pw), req.user.id);
     sessions.logoutEverywhere(req.user.id);
@@ -586,7 +712,8 @@ export async function createApp(overrides = {}) {
     res.redirect(303, '/dashboard/settings?msg=password-changed');
   }));
   d.post('/settings/delete', authLimit, csrf, ah(async (req, res) => {
-    if (!(await verifyPassword(String(req.body.password || ''), req.user.password_hash))) return settingsFail(req, res, 'Wrong password. Your account was not deleted.');
+    if (!(await confirmIdentity(req.user, req.body.password)))
+      return settingsFail(req, res, req.user.password_hash ? 'Wrong password. Your account was not deleted.' : 'Confirm with Google first. Your account was not deleted.');
     try {
       await billing.cancelNow(req.user);
     } catch (e) {
@@ -610,7 +737,7 @@ export async function createApp(overrides = {}) {
   }));
   d.post('/settings/email', authLimit, csrf, ah(async (req, res) => {
     const email = str(req.body.email, 200).toLowerCase();
-    if (!(await verifyPassword(String(req.body.password || ''), req.user.password_hash))) return settingsFail(req, res, 'Wrong password.');
+    if (!(await confirmIdentity(req.user, req.body.password))) return settingsFail(req, res, req.user.password_hash ? 'Wrong password.' : 'Confirm with Google first.');
     if (!EMAIL_RE.test(email)) return settingsFail(req, res, 'Enter a valid e-mail address.');
     if (email === req.user.email.toLowerCase()) return settingsFail(req, res, 'That is already your e-mail address.');
     if (db.one('SELECT 1 FROM users WHERE email = ?', email)) return settingsFail(req, res, 'That e-mail address is already used by another account.');

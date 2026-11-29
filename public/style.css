@@ -317,3 +317,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .table-wrap { -webkit-overflow-scrolling: touch; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
 fieldset.plain:disabled { opacity: .55; }
+.btn-google { display: flex; align-items: center; justify-content: center; gap: .6rem; background: #fff; color: #1f1f1f; border: 1px solid #747775; }
+.btn-google:hover { background: #f2f2f2; color: #1f1f1f; }
+.g-logo { flex: none; }
+.or { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; color: var(--muted, #777); font-size: .85rem; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .35; }

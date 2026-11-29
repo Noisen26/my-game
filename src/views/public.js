@@ -326,6 +326,8 @@ export function legalPage({ cfg, which }) {
   takedown notices, the files you upload, the pages you monitor and the matches we find.</p>
   <p>Original files are stored privately and are never published. Only watermarked previews are shown publicly.
   Location and camera metadata are removed from previews.</p>
+  <p>If you sign in with Google, we receive your Google account ID, e-mail address and name from Google, and nothing else.
+  We do not get access to your Google account, contacts or files.</p>
   <p>Payments are processed by Stripe. We receive your subscription status from Stripe, never your card details.</p>
   <p>We use one session cookie and one security (CSRF) cookie. No tracking, no advertising, no third-party analytics.</p>
   <p>If you turn on web search for an artwork, a downscaled copy of it (max 1024 px) is sent to our reverse image search

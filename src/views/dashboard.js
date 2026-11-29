@@ -393,7 +393,15 @@ ${m.verified === 0
   );
 }
 
-export function settingsPage({ csrf, user, error, pendingEmail }) {
+export function settingsPage({ csrf, user, error, pendingEmail, google = false, confirmed = false }) {
+  const hasPw = !!user.password_hash;
+  // Google-only accounts confirm sensitive changes by signing in with Google again.
+  const confirmField = (label = 'Your password') =>
+    hasPw
+      ? html`<label>${label} <input type="password" name="password" required autocomplete="current-password"></label>`
+      : confirmed
+        ? html`<p class="small"><span class="badge badge-ok">Confirmed with Google</span></p>`
+        : html`<p class="small muted">To do this, first <a href="/auth/google?intent=confirm">confirm with Google</a>.</p>`;
   return dashShell(
     '/dashboard/settings',
     html`
@@ -425,25 +433,40 @@ ${errorBlock(error)}
     <p class="small">${user.email} ${user.email_verified_at ? html`<span class="badge badge-ok">Confirmed</span>` : html`<span class="badge badge-new">Not confirmed</span>`}</p>
     ${pendingEmail ? html`<p class="small muted">Waiting for confirmation of ${pendingEmail}.</p>` : ''}
     <label>New e-mail address <input type="email" name="email" required maxlength="200" autocomplete="email"></label>
-    <label>Your password <input type="password" name="password" required autocomplete="current-password"></label>
-    <button class="btn">Change e-mail</button>
+    ${confirmField()}
+    <button class="btn" ${!hasPw && !confirmed ? 'disabled' : ''}>Change e-mail</button>
     <p class="small muted">We send a confirmation link to the new address. It takes effect when you open it.</p>
   </form>
 
   <form method="post" action="/dashboard/settings/password" class="form card-form">
     ${csrfField(csrf)}
     <h2>Password</h2>
-    <label>Current password <input type="password" name="current" required autocomplete="current-password"></label>
+    ${hasPw
+      ? html`<label>Current password <input type="password" name="current" required autocomplete="current-password"></label>`
+      : html`<p class="small">You sign in with Google. A password lets you sign in with your e-mail address as well.</p>${confirmField()}`}
     <label>New password <input type="password" name="password" required minlength="10" maxlength="200" autocomplete="new-password"></label>
-    <button class="btn">Change password</button>
+    <button class="btn" ${!hasPw && !confirmed ? 'disabled' : ''}>${hasPw ? 'Change password' : 'Set password'}</button>
   </form>
+
+  ${google || user.google_sub
+    ? html`<section class="form card-form">
+        <h2>Google</h2>
+        ${user.google_sub
+          ? html`<p class="small"><span class="badge badge-ok">Linked</span> You can sign in with Google.</p>
+            ${hasPw
+              ? html`<form method="post" action="/dashboard/settings/google/unlink" class="inline">${csrfField(csrf)}<button class="btn btn-small btn-ghost">Unlink Google</button></form>`
+              : html`<p class="small muted">Set a password before you can unlink Google.</p>`}`
+          : html`<p class="small">Sign in with your Google account instead of typing a password.</p>
+            <a class="btn btn-small btn-ghost" href="/auth/google?intent=link">Link Google account</a>`}
+      </section>`
+    : ''}
 
   <form method="post" action="/dashboard/settings/delete" class="form card-form danger-zone" data-confirm="Delete your account and ALL artworks permanently? This cannot be undone.">
     ${csrfField(csrf)}
     <h2>Delete account</h2>
     <p class="small muted">Deletes your account, every original file, preview, certificate, monitored page and match. Signed in as ${user.email}.</p>
-    <label>Confirm with your password <input type="password" name="password" required autocomplete="current-password"></label>
-    <button class="btn btn-danger">Delete everything</button>
+    ${confirmField('Confirm with your password')}
+    <button class="btn btn-danger" ${!hasPw && !confirmed ? 'disabled' : ''}>Delete everything</button>
   </form>
 </div>`,
   );

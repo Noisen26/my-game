@@ -52,6 +52,7 @@ export function createSessions(db, { secure }) {
     const t = Date.now();
     db.run('DELETE FROM sessions WHERE expires_at < ?', t);
     db.run('DELETE FROM password_resets WHERE expires_at < ?', t);
+    db.run('DELETE FROM oauth_states WHERE expires_at < ?', t);
   };
   setInterval(purge, 60 * 60 * 1000).unref();
 
@@ -62,7 +63,7 @@ export function createSessions(db, { secure }) {
       req.user = null;
       if (cookies.sid) {
         const row = db.one(
-          `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.suspended_at IS NULL`,
+          `SELECT u.*, s.reauth_at AS session_reauth_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.suspended_at IS NULL`,
           tokenHash(cookies.sid),
           Date.now(),
         );
@@ -87,6 +88,12 @@ export function createSessions(db, { secure }) {
       if (sid) db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash(sid));
       res.append('Set-Cookie', cookie('sid', '', 0));
     },
+    /** Records that the person just confirmed who they are (e.g. with Google), for sensitive settings. */
+    markReauth(req) {
+      const { sid } = parseCookies(req.headers.cookie);
+      if (sid) db.run('UPDATE sessions SET reauth_at = ? WHERE token_hash = ?', Date.now(), tokenHash(sid));
+    },
+    cookie,
     logoutEverywhere(userId) {
       db.run('DELETE FROM sessions WHERE user_id = ?', userId);
     },

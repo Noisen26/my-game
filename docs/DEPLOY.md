@@ -116,3 +116,16 @@ the same value. Requests without it get 403, except `/healthz`, `/stripe/webhook
 
 To rotate: first change the value in the Cloudflare rule, then `ORIGIN_SECRET` in Railway.
 The site is unavailable for the short time between the two changes.
+
+## Sign in with Google
+
+1. Google Cloud Console → APIs & Services → OAuth consent screen: app name ARTGUARD, support e-mail,
+   authorised domain `artguard.me`, links to https://artguard.me/privacy and /terms. Scopes: openid, email, profile
+   (no sensitive scopes, so no Google review is needed). Publish the app ("In production").
+2. Credentials → Create credentials → OAuth client ID → Web application.
+   Authorised redirect URI: `https://artguard.me/auth/google/callback` (no JavaScript origins needed).
+3. In Railway set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. The Google buttons appear after the redeploy.
+
+How accounts are matched: by Google account ID; otherwise by a Google-confirmed e-mail address, which links the
+existing account. If that account had never confirmed its address, its password is removed (someone else may have
+registered the address). Google-only accounts confirm deletion and e-mail changes by signing in with Google again.
