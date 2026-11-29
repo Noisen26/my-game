@@ -59,6 +59,18 @@ describe('public site', () => {
     }
   });
 
+  test('with ORIGIN_SECRET, requests that bypass the CDN are refused', async () => {
+    const o = await startApp({ originSecret: 's'.repeat(32) });
+    try {
+      assert.equal((await o.client().get('/')).status, 403);
+      assert.equal((await o.client().req('/', { headers: { 'x-origin-auth': 's'.repeat(32) } })).status, 200);
+      assert.equal((await o.client().get('/healthz')).status, 200);
+      assert.equal((await fetch(o.base + '/stripe/webhook', { method: 'POST', body: '{}' })).status, 400, 'webhooks stay reachable (and signed)');
+    } finally {
+      await o.stop();
+    }
+  });
+
   test('www redirects to the canonical domain', async () => {
     const { request } = await import('node:http');
     const u = new URL(env.base);

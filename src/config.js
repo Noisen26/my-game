@@ -26,6 +26,9 @@ export function loadConfig(overrides = {}) {
     // Header carrying the real visitor IP from a CDN, e.g. cf-connecting-ip behind Cloudflare.
     // Only set this when the origin accepts traffic from the CDN alone, otherwise it can be spoofed.
     clientIpHeader: (env.CLIENT_IP_HEADER || '').toLowerCase() || null,
+    // Shared secret that the CDN (Cloudflare transform rule) adds as X-Origin-Auth to every request.
+    // When set, requests that bypass the CDN are refused, so CLIENT_IP_HEADER cannot be forged.
+    originSecret: env.ORIGIN_SECRET && env.ORIGIN_SECRET.length >= 24 ? env.ORIGIN_SECRET : null,
     adminEmail: env.ADMIN_EMAIL || null,
     // One-time link to make the first admin when no shell is available: /admin-bootstrap?token=...
     // Works only while there is no admin at all. Remove the variable afterwards.

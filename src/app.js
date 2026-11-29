@@ -105,6 +105,14 @@ export async function createApp(overrides = {}) {
   app.set('trust proxy', cfg.trustProxy ?? 'loopback');
   app.locals.ctx = { cfg, db, mailer, monitor, artworks, secrets, websearch, offenders, discovery, usage, billing, emailVerify, inbox };
 
+  // Only traffic through the CDN is served (signed webhooks and the health check excepted).
+  if (cfg.originSecret)
+    app.use((req, res, next) => {
+      if (['/healthz', '/stripe/webhook', '/inbound-email'].includes(req.path)) return next();
+      if (safeEqual(req.get('x-origin-auth') || '', cfg.originSecret)) return next();
+      res.status(403).type('text').send('Forbidden');
+    });
+
   // Real visitor IP behind a CDN (used for rate limits and view counting).
   if (cfg.clientIpHeader)
     app.use((req, _res, next) => {
