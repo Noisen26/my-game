@@ -105,3 +105,14 @@ Test a restore once before launch.
 - [ ] `/robots.txt` and `/.well-known/tdmrep.json` are served
 - [ ] Backups run and a restore has been tested
 - [ ] Terms and privacy reviewed by a lawyer (seller details, right of withdrawal)
+
+## Origin protection (Cloudflare → Railway)
+
+Only traffic that has passed through Cloudflare is served. A Cloudflare transform rule
+(zone artguard.me, phase `http_request_late_transform`, "ARTGUARD origin auth") sets the
+request header `X-Origin-Auth` on every request; the Railway variable `ORIGIN_SECRET` holds
+the same value. Requests without it get 403, except `/healthz`, `/stripe/webhook` and
+`/inbound-email`, which are authenticated by their own signatures.
+
+To rotate: first change the value in the Cloudflare rule, then `ORIGIN_SECRET` in Railway.
+The site is unavailable for the short time between the two changes.
