@@ -89,6 +89,14 @@ export async function createApp(overrides = {}) {
   app.set('trust proxy', cfg.trustProxy ?? 'loopback');
   app.locals.ctx = { cfg, db, mailer, monitor, artworks, secrets, websearch, offenders, discovery, usage, billing, emailVerify };
 
+  // Real visitor IP behind a CDN (used for rate limits and view counting).
+  if (cfg.clientIpHeader)
+    app.use((req, _res, next) => {
+      const ip = String(req.headers[cfg.clientIpHeader] || '').split(',')[0].trim();
+      if (ip) Object.defineProperty(req, 'ip', { value: ip, configurable: true });
+      next();
+    });
+
   // One canonical address: www.artguard.me -> artguard.me
   app.use((req, res, next) => {
     const host = (req.get('host') || '').toLowerCase();

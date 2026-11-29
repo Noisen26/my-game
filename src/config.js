@@ -21,6 +21,9 @@ export function loadConfig(overrides = {}) {
       .map((s) => s.trim())
       .filter(Boolean),
     scheduler: env.DISABLE_SCHEDULER !== '1',
+    // Header carrying the real visitor IP from a CDN, e.g. cf-connecting-ip behind Cloudflare.
+    // Only set this when the origin accepts traffic from the CDN alone, otherwise it can be spoofed.
+    clientIpHeader: (env.CLIENT_IP_HEADER || '').toLowerCase() || null,
     adminEmail: env.ADMIN_EMAIL || null, // receives false-claim reports
     trustProxy: env.TRUST_PROXY ? (/^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY) : 'loopback',
     // Reverse image search: 'google' (Cloud Vision Web Detection) or 'tineye'

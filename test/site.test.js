@@ -41,6 +41,24 @@ describe('public site', () => {
     assert.deepEqual(await (await env.client().get('/.well-known/tdmrep.json')).json(), [{ location: '/', 'tdm-reservation': 1 }]);
   });
 
+  test('behind Cloudflare, the visitor IP comes from CF-Connecting-IP', async () => {
+    const cf = await startApp({ clientIpHeader: 'cf-connecting-ip', rateLimitMultiplier: 1 });
+    try {
+      // 30 failed logins from one visitor hit the limit; another visitor behind the same proxy is unaffected
+      const post = async (ip) => {
+        const c = cf.client();
+        await c.req('/', { headers: { 'cf-connecting-ip': ip } });
+        return c.req('/login', { method: 'POST', body: new URLSearchParams({ _csrf: c.csrf, email: 'x@example.com', password: 'nope' }), headers: { 'cf-connecting-ip': ip } });
+      };
+      let last;
+      for (let i = 0; i < 31; i++) last = await post('203.0.113.7');
+      assert.equal(last.status, 429);
+      assert.equal((await post('198.51.100.9')).status, 401);
+    } finally {
+      await cf.stop();
+    }
+  });
+
   test('www redirects to the canonical domain', async () => {
     const { request } = await import('node:http');
     const u = new URL(env.base);

@@ -23,6 +23,28 @@ Any Docker host with a persistent volume works: Railway, Render (paid plan with 
 3. HTTPS certificates are issued automatically once DNS has propagated (minutes to a few hours).
 4. The app redirects `www.artguard.me` to `artguard.me` by itself.
 
+## 2b. Cloudflare in front (artguard.me is on Cloudflare)
+
+Cloudflare handles the domain, DNS, HTTPS and protection. The app itself runs on the Docker host from step 1.
+(Cloudflare Containers cannot host it: their disks are ephemeral, and the app keeps its database, the originals and its signing key on disk.)
+
+1. **DNS** (Cloudflare dashboard → artguard.me → DNS): create the records the host asks for. For `artguard.me` and `www`,
+   that is usually a `CNAME` to the host's target; Cloudflare allows a CNAME at the root. Set them to **Proxied** (orange cloud).
+   If the host cannot issue its certificate while proxied, set them to *DNS only* until the domain shows as verified there,
+   then switch back to Proxied.
+2. **SSL/TLS → Overview:** encryption mode **Full (strict)**. Never *Flexible*, which causes redirect loops and unencrypted traffic to the host.
+3. **SSL/TLS → Edge Certificates:** turn on **Always Use HTTPS**.
+4. **Security → Bots:** turn on **Block AI bots** (complements the app's own blocking). Leave **Bot Fight Mode off**:
+   it cannot be bypassed for single paths on the free plan, and it would block Stripe's webhooks to `/stripe/webhook`.
+   With Super Bot Fight Mode (paid), add a WAF skip rule for the path `/stripe/webhook`.
+5. **Caching:** keep the defaults. Do **not** add a "Cache Everything" rule. Pages and image links are private and short-lived on purpose.
+6. **Email → Email Routing:** create `admin@artguard.me` (and e.g. `support@artguard.me`) and forward it to your own inbox. This only
+   *receives* mail. Sending still goes through the e-mail provider in step 3; add its SPF/DKIM records in Cloudflare DNS
+   (mail records are never proxied). If you use Email Routing, merge its SPF entry and the provider's into **one** SPF record.
+7. In the host's environment variables, add `CLIENT_IP_HEADER=cf-connecting-ip` so rate limits and view counts use the visitor's
+   real address instead of Cloudflare's. (Someone who finds the host's own address could fake this header and bypass rate limits.
+   To rule that out, put the host behind a Cloudflare Tunnel or allow only Cloudflare's IP ranges, if the host supports it.)
+
 ## 3. E-mail (required: sign-up confirmation depends on it)
 
 1. Create an account with a transactional e-mail provider (e.g. Postmark, Resend, Brevo or Amazon SES).
@@ -39,6 +61,7 @@ NODE_ENV=production
 BASE_URL=https://artguard.me
 DATA_DIR=/data
 TRUST_PROXY=1
+CLIENT_IP_HEADER=cf-connecting-ip
 SMTP_URL=smtps://...
 MAIL_FROM=ARTGUARD <no-reply@artguard.me>
 ADMIN_EMAIL=admin@artguard.me
