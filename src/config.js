@@ -69,7 +69,7 @@ export function loadConfig(overrides = {}) {
     signupPlan: env.BETA_PLAN || null,
     // Sign in with Google (OAuth client of type "Web application"; redirect URI <BASE_URL>/auth/google/callback).
     googleClientId: env.GOOGLE_CLIENT_ID || null,
-    googleClientSecret: env.GOOGLE_CLIENT_SECRET || null,
+    googleClientSecret: env.GOOGLE_CLIENT_SECRET || env.GOOGLE_SECRET || null,
     previewMaxPx: 1000,
     maxUploadBytes: 40 * 1024 * 1024,
     maxArtworksPerUser: Number(env.MAX_ARTWORKS_PER_USER) || 500,
