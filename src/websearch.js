@@ -14,7 +14,7 @@ import sharp from 'sharp';
 import { readFile } from 'node:fs/promises';
 import { fetch } from 'undici';
 import { safeFetch, userAgent, apiDispatcher } from './fetcher.js';
-import { fingerprint, distance, sha256, SUSPECT_CROPS, MATCH_THRESHOLD } from './imaging.js';
+import { sha256 } from './imaging.js';
 import { now } from './db.js';
 import { planSql } from './plans.js';
 
@@ -156,7 +156,6 @@ export function createWebSearch({ db, cfg, artworks, monitor, provider = createP
 
     const owner = db.one('SELECT website FROM users WHERE id = ?', a.user_id);
     const ignore = new Set([hostOf(cfg.baseUrl), hostOf(owner?.website || '')].filter(Boolean));
-    const stored = { dhash: a.dhash, phashes: JSON.parse(a.phashes) };
 
     let candidates;
     try {
@@ -191,10 +190,10 @@ export function createWebSearch({ db, cfg, artworks, monitor, provider = createP
       }
       if (buf) {
         try {
-          const d = distance(await fingerprint(buf, SUSPECT_CROPS), stored);
-          if (d > MATCH_THRESHOLD) return void rejected++;
+          const hit = artworks.matchOne(await artworks.analyse(buf), a.id);
+          if (!hit) return void rejected++;
           verified++;
-          const m = insert(a, c, d, sha256(buf), true);
+          const m = insert(a, c, hit.coarse, sha256(buf), true);
           if (m) created.push(m);
           return;
         } catch {

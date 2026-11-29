@@ -197,6 +197,9 @@ const MIGRATIONS = [
   `ALTER TABLE artworks ADD COLUMN ots_block_height INTEGER;
   ALTER TABLE artworks ADD COLUMN ots_block_time TEXT;
   ALTER TABLE artworks ADD COLUMN ots_checked_at TEXT;`,
+  // 8: matching v2 signatures; consent provenance for granted plans
+  `ALTER TABLE artworks ADD COLUMN sig TEXT;
+  ALTER TABLE users ADD COLUMN comp_source TEXT;`,
 ];
 
 export function openDb(dataDir) {

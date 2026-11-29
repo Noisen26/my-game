@@ -3,7 +3,7 @@
 // works. Watched pages are re-scanned on a schedule and the artist is
 // e-mailed when new copies are found.
 import { safeFetch, validateUrl, userAgent } from './fetcher.js';
-import { fingerprint, sha256, SUSPECT_CROPS } from './imaging.js';
+import { sha256 } from './imaging.js';
 import { stampDigest } from './timestamp.js';
 import { parseOts, serializeOts, upgrade, verifyBitcoin } from './ots.js';
 import { extractImageUrls, detectBlock, isShopify, shopifyJsonUrl, shopifyImages, normaliseImage } from './extract.js';
@@ -120,7 +120,7 @@ export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
     await pool(items, 6, async (it) => {
       try {
         const buf = it.buf ?? (await fetchImage(it.imageUrl));
-        const fp = await fingerprint(buf, SUSPECT_CROPS);
+        const fp = await artworks.analyse(buf);
         checked++;
         const r = recordMatches(userId, it.pageUrl, it.imageUrl, buf, fp, source);
         created.push(...r.created);

@@ -11,7 +11,6 @@ import { loadSecrets, verifyCertificate } from './timestamp.js';
 import { createArtworks, UserError } from './artworks.js';
 import { createMonitor } from './monitor.js';
 import { createMailer } from './mailer.js';
-import { fingerprint, SUSPECT_CROPS } from './imaging.js';
 import { validateUrl } from './fetcher.js';
 import { buildNotice, platformFor, NOTICE_TYPES } from './takedown.js';
 import {
@@ -57,6 +56,7 @@ export async function createApp(overrides = {}) {
   const billing = createBilling({ db, cfg, mailer, log: quietLog });
   const emailVerify = createEmailVerification({ db, cfg, mailer });
   const inbox = createInbox({ db, cfg, mailer, log: quietLog });
+  monitor.addJob(() => artworks.backfillSignatures());
   monitor.addJob(() => offenders.scanDue());
   monitor.addJob(() => discovery.checkTrending());
   monitor.addJob(() => discovery.marketplaceDue());
@@ -226,7 +226,7 @@ export async function createApp(overrides = {}) {
     if (!req.file) return fail('Choose an image to check.');
     let fp;
     try {
-      fp = await fingerprint(req.file.buffer, SUSPECT_CROPS);
+      fp = await artworks.analyse(req.file.buffer);
     } catch {
       return fail('The file could not be read as an image.');
     }
