@@ -110,3 +110,11 @@ test('login redirect target must be local', () => {
   assert.equal(safeNext('/dashboard/matches'), '/dashboard/matches');
   for (const n of ['//evil.com', 'https://evil.com', '/\\evil.com', undefined]) assert.equal(safeNext(n), '/dashboard');
 });
+
+test('every preview gets its own watermark layout', async () => {
+  const { watermarkSvg, randomWatermarkParams } = await import('../src/imaging.js');
+  const a = watermarkSvg(1000, 800, '© A · x', randomWatermarkParams());
+  const b = watermarkSvg(1000, 800, '© A · x', randomWatermarkParams());
+  assert.notEqual(a, b);
+  assert.match(a, /patternTransform="rotate\(-[2-4]\d/);
+});
