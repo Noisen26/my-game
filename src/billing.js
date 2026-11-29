@@ -101,14 +101,28 @@ export function createBilling({ db, cfg, mailer, log = console }) {
     return (id && db.one('SELECT * FROM users WHERE id = ?', id)) || (obj.customer && db.one('SELECT * FROM users WHERE stripe_customer_id = ?', obj.customer)) || null;
   }
 
-  async function applySubscription(sub) {
+  const LIVE = new Set(['active', 'trialing', 'past_due']);
+  const fetchSub = (id) => stripe('GET', `/subscriptions/${encodeURIComponent(id)}`);
+
+  /**
+   * Applies a subscription to its user. Stripe does not deliver events in
+   * order, and retries arrive late, so the event payload is never trusted:
+   * the subscription's current state is always read back from Stripe.
+   */
+  async function applySubscription(eventSub) {
+    const sub = { ...(await fetchSub(eventSub.id)), metadata: { ...(eventSub.metadata || {}) } };
     const user = userFor(sub);
     if (!user) return log.warn?.(`[billing] no user for subscription ${sub.id}`);
+    // An event about a different subscription than the one on record may only take over
+    // if it is live and the one on record is not (e.g. after a re-subscribe).
+    if (user.stripe_subscription_id && user.stripe_subscription_id !== sub.id) {
+      if (!LIVE.has(sub.status)) return;
+      const current = await fetchSub(user.stripe_subscription_id).catch(() => null);
+      if (current && LIVE.has(current.status) && (current.created ?? 0) >= (sub.created ?? 0)) return;
+    }
     const item = sub.items?.data?.[0];
     const info = priceInfo(item?.price?.id);
     const periodEnd = sub.current_period_end ?? item?.current_period_end;
-    // Ignore events about an older subscription than the one we know.
-    if (user.stripe_subscription_id && user.stripe_subscription_id !== sub.id && sub.status === 'canceled') return;
     const before = user.plan;
     db.run(
       `UPDATE users SET stripe_customer_id = COALESCE(stripe_customer_id, ?), stripe_subscription_id = ?, sub_plan = ?, sub_interval = ?,
@@ -135,7 +149,7 @@ export function createBilling({ db, cfg, mailer, log = console }) {
       case 'checkout.session.completed': {
         const user = userFor(obj);
         if (user && obj.customer) db.run('UPDATE users SET stripe_customer_id = ? WHERE id = ?', obj.customer, user.id);
-        if (obj.subscription) await applySubscription({ ...(await stripe('GET', `/subscriptions/${encodeURIComponent(obj.subscription)}`)), metadata: { user_id: String(user?.id ?? '') } });
+        if (obj.subscription) await applySubscription({ id: obj.subscription, metadata: { user_id: String(user?.id ?? '') } });
         break;
       }
       case 'customer.subscription.created':

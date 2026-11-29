@@ -174,6 +174,7 @@ describe('Stripe', () => {
   const subs = new Map();
 
   const send = async (type, object, id = `evt_${Math.random().toString(36).slice(2)}`) => {
+    if (object.object === 'subscription' && !object.stale) subs.set(object.id, object); // Stripe's state changes, then the event arrives
     const body = JSON.stringify({ id, type, data: { object } });
     const t = Math.floor(Date.now() / 1000);
     const sig = createHmac('sha256', WHSEC).update(`${t}.${body}`).digest('hex');
@@ -285,6 +286,28 @@ describe('Stripe', () => {
     await send('customer.subscription.deleted', sub('sub_1', 'price_studio_m', { status: 'canceled' }));
     assert.equal(env.ctx.db.one('SELECT plan FROM users WHERE id = ?', uid).plan, 'free');
     assert.match(lastMailTo(env, 'payer@example.com').text, /stay protected/);
+  });
+
+  test('late, out-of-order events cannot revive a cancelled subscription', async () => {
+    // Stripe's real state: sub_1 is canceled. An old "active" update for it arrives late.
+    await send('customer.subscription.updated', { ...sub('sub_1', 'price_studio_m'), stale: true });
+    assert.equal(env.ctx.db.one('SELECT plan, sub_status FROM users WHERE id = ?', uid).plan, 'free');
+    assert.equal(env.ctx.db.one('SELECT sub_status FROM users WHERE id = ?', uid).sub_status, 'canceled');
+  });
+
+  test('a stale event about an old subscription does not override the current one', async () => {
+    subs.set('sub_new', sub('sub_new', 'price_artist_m', { created: 2000 }));
+    await send('customer.subscription.created', sub('sub_new', 'price_artist_m', { created: 2000 }));
+    assert.equal(env.ctx.db.one('SELECT plan, stripe_subscription_id FROM users WHERE id = ?', uid).stripe_subscription_id, 'sub_new');
+    // Late events about the old sub_1 (now canceled at Stripe): ignored entirely
+    await send('customer.subscription.updated', { ...sub('sub_1', 'price_studio_m', { status: 'past_due' }), stale: true });
+    await send('customer.subscription.deleted', { ...sub('sub_1', 'price_studio_m', { status: 'canceled' }), stale: true });
+    const u = env.ctx.db.one('SELECT plan, stripe_subscription_id, sub_status FROM users WHERE id = ?', uid);
+    assert.deepEqual([u.plan, u.stripe_subscription_id, u.sub_status], ['artist', 'sub_new', 'active']);
+    // clean up for the following tests
+    subs.set('sub_new', sub('sub_new', 'price_artist_m', { status: 'canceled', created: 2000 }));
+    await send('customer.subscription.deleted', sub('sub_new', 'price_artist_m', { status: 'canceled', created: 2000 }));
+    assert.equal(env.ctx.db.one('SELECT plan FROM users WHERE id = ?', uid).plan, 'free');
   });
 
   test('a plan granted by an admin outlives a cancelled subscription', async () => {

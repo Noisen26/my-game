@@ -18,11 +18,14 @@ test('html template escapes interpolations but not nested templates', () => {
 test('private and special addresses are recognised', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::1', 'fc00::1', 'fe80::1', '::ffff:127.0.0.1', '100.64.0.1'])
     assert.ok(isPrivateIp(ip), ip);
+  // IPv4 hidden inside IPv6, in every spelling (found by the security test)
+  for (const ip of ['::ffff:a9fe:a9fe', '::ffff:169.254.169.254', '::ffff:7f00:1', '::ffff:10.1.2.3', '0:0:0:0:0:ffff:c0a8:1', '2002:a9fe:a9fe::', '2002:7f00:1::', '2001:0:4136:e378::1', '64:ff9b::a9fe:a9fe', '::7f00:1', 'fe80::1%eth0'])
+    assert.ok(isPrivateIp(ip), ip);
   for (const ip of ['8.8.8.8', '151.101.1.69', '2606:4700::1111']) assert.ok(!isPrivateIp(ip), ip);
 });
 
 test('URL validation blocks SSRF vectors', () => {
-  for (const u of ['file:///etc/passwd', 'http://127.0.0.1/', 'http://[::1]/', 'http://localhost/', 'http://169.254.169.254/latest', 'http://user:pw@example.com', 'http://example.com:22/', 'gopher://x'])
+  for (const u of ['http://[::ffff:169.254.169.254]/latest/meta-data/', 'http://[::ffff:127.0.0.1]/', 'http://[2002:a9fe:a9fe::]/', 'file:///etc/passwd', 'http://127.0.0.1/', 'http://[::1]/', 'http://localhost/', 'http://169.254.169.254/latest', 'http://user:pw@example.com', 'http://example.com:22/', 'gopher://x'])
     assert.throws(() => validateUrl(u), u);
   assert.equal(validateUrl('https://www.etsy.com/listing/1#frag').href, 'https://www.etsy.com/listing/1');
 });

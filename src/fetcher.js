@@ -15,20 +15,21 @@ const V4_BLOCKED = [
   ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ].map(([base, bits]) => [v4ToInt(base), bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0]);
 
+// Every IPv6 range that is private, special, or can carry an embedded IPv4
+// address (mapped, compatible, 6to4, Teredo, NAT64). BlockList normalises all
+// textual forms, so [::ffff:169.254.169.254] and [::ffff:a9fe:a9fe] are equal.
+const V6_BLOCKED = new net.BlockList();
+for (const [net6, bits] of [
+  ['::', 128], ['::1', 128], ['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64],
+  ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+]) V6_BLOCKED.addSubnet(net6, bits, 'ipv6');
+
 export function isPrivateIp(ip) {
   if (net.isIPv4(ip)) {
     const n = v4ToInt(ip);
     return V4_BLOCKED.some(([base, mask]) => (n & mask) === (base & mask));
   }
-  if (net.isIPv6(ip)) {
-    const lower = ip.toLowerCase();
-    const mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateIp(mapped[1]);
-    return (
-      lower === '::' || lower === '::1' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower) ||
-      lower.startsWith('ff') || lower.startsWith('64:ff9b:') || lower.startsWith('2001:db8')
-    );
-  }
+  if (net.isIPv6(ip)) return V6_BLOCKED.check(ip.replace(/^\[|\]$/g, '').split('%')[0], 'ipv6');
   return true;
 }
 
