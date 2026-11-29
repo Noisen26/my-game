@@ -26,6 +26,19 @@ async function pool(items, size, fn) {
   return out;
 }
 
+/** Turns low-level network errors into a sentence an artist can act on. */
+export function friendlyError(e) {
+  const code = e?.cause?.code || e?.code || '';
+  const msg = String(e?.message || e || '');
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'That address could not be found. Check the spelling of the URL.';
+  if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'EHOSTUNREACH') return 'The site refused the connection or is down. Try again later.';
+  if (/timeout|aborted/i.test(code + msg)) return 'The site took too long to answer. Try again later.';
+  if (/certificate|ssl|tls/i.test(code + msg)) return 'The site has a broken security certificate, so it could not be scanned safely.';
+  if (msg === 'fetch failed' || msg === 'terminated') return 'The site could not be reached. Try again later.';
+  if (msg === 'Response too large') return 'The page is too large to scan. Try a more specific page, such as a single listing.';
+  return msg;
+}
+
 export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
   const fetchOpts = { allowPrivate: !!cfg.allowPrivateFetch };
 
@@ -166,7 +179,7 @@ export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
       status = `OK - ${r.checked} image(s) checked, ${r.created.length} new match(es)`;
       await notify(w.user_id, r.created);
     } catch (e) {
-      status = `${e.blocked ? 'Blocked' : 'Error'}: ${e.message}`;
+      status = `${e.blocked ? 'Blocked' : 'Error'}: ${friendlyError(e)}`;
     }
     db.run('UPDATE watches SET last_checked_at = ?, last_status = ? WHERE id = ?', now(), status, w.id);
     return status;

@@ -93,7 +93,9 @@ test('a false claim is reported, upheld, and the real artist can register', asyn
   assert.match(await login.text(), /suspended/);
 
   // both parties are told
-  assert.match(env.ctx.mailer.outbox.findLast((m) => m.to === 'thief@example.com').subject, /has been hidden/);
+  const toThief = env.ctx.mailer.outbox.filter((m) => m.to === 'thief@example.com').map((m) => m.subject);
+  assert.ok(toThief.some((x) => /has been hidden/.test(x)), 'told about the hidden work');
+  assert.ok(toThief.some((x) => /account has been suspended/.test(x)), 'told about the suspension');
   const toReporter = env.ctx.mailer.outbox.findLast((m) => m.to === 'realartist@example.com');
   assert.match(toReporter.subject, /upheld/);
   assert.match(toReporter.text, /Earlier publication verified/);
@@ -126,6 +128,10 @@ test('users: search, suspend and lift; admins cannot be suspended', async () => 
   assert.ok(env.ctx.db.one('SELECT suspended_at FROM users WHERE id = ?', honestId).suspended_at);
   await admin.post(`/admin/users/${honestId}/unsuspend`);
   assert.equal(env.ctx.db.one('SELECT suspended_at FROM users WHERE id = ?', honestId).suspended_at, null);
+  const honestMail = env.ctx.db.one('SELECT email FROM users WHERE id = ?', honestId).email;
+  const told = env.ctx.mailer.outbox.filter((m) => m.to === honestMail).map((m) => m.subject).slice(-2);
+  assert.deepEqual(told.map((x) => /suspended/.test(x) ? 'suspended' : /reinstated/.test(x) ? 'reinstated' : x), ['suspended', 'reinstated']);
+  assert.match(env.ctx.mailer.outbox.at(-1).text, /suspended by our moderators:\n\nspam|sign in again/);
   const modId = env.ctx.db.one(`SELECT id FROM users WHERE handle = 'moderator'`).id;
   await admin.post(`/admin/users/${modId}/suspend`, { note: 'x' });
   assert.equal(env.ctx.db.one('SELECT suspended_at FROM users WHERE id = ?', modId).suspended_at, null);

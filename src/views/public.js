@@ -246,7 +246,7 @@ ${result
   ? html`<section>
       <h2>Result</h2>
       ${result.matches.length
-        ? html`<p>${result.matches.length} registered artwork${result.matches.length === 1 ? '' : 's'} match this image.
+        ? html`<p>${result.matches.length} registered artwork${result.matches.length === 1 ? ' matches' : 's match'} this image.
              Similarity is shown as differing bits out of 64: 0 is identical, under 10 is very likely the same work.</p>
            <div class="grid">${result.matches.map((m) => artCard(m, thumb(m.id), html`<span class="badge">distance ${m.distance}/64</span>`))}</div>`
         : html`<p class="empty">No registered artwork matches this image.</p>`}
@@ -256,7 +256,7 @@ ${result
 
 export function verifyPage({ cfg, csrf, result, error, keyId }) {
   return html`
-${pageHead('Verify a registration', 'Confirm that a file is the original of a registered artwork, or check a certificate.')}
+${pageHead('Verify a registration', 'Confirm that a file is the exact original of a registered artwork.')}
 <div class="two-col">
   <div>
     ${errorBlock(error)}
@@ -295,6 +295,14 @@ ${result
   : ''}`;
 }
 
+const domainOf = (cfg) => {
+  try {
+    return new URL(cfg.baseUrl).hostname;
+  } catch {
+    return 'artguard.me';
+  }
+};
+
 export function legalPage({ cfg, which }) {
   if (which === 'terms')
     return html`${pageHead('Terms of use')}
@@ -327,6 +335,9 @@ export function legalPage({ cfg, which }) {
   turned back into your image.</p>
   <p>You can delete individual artworks or your whole account at any time from your dashboard. Deletion removes the
   original, the preview and all related data.</p>
+  <p>E-mail sent to our addresses is received through Cloudflare Email Routing and stored on our server so we can answer it.</p>
+  <p>Questions about your data, or requests to see, correct or delete it: <a href="mailto:privacy@${domainOf(cfg)}">privacy@${domainOf(cfg)}</a>.
+  Anything else: <a href="mailto:support@${domainOf(cfg)}">support@${domainOf(cfg)}</a>.</p>
 </div>`;
 }
 
@@ -343,6 +354,6 @@ ${pageHead('ArtguardMonitor', `The crawler that checks shops for copies of artis
     <li>Images are only compared against registered artworks. Nothing is republished, and nothing is used for AI training.</li>
   </ul>
   <p>If a listing on your site was flagged, the artist may contact you or the marketplace with a takedown notice.
-  Questions about the crawler can be sent to the site operator.</p>
+  Questions about the crawler, or a request to stop it visiting your site: <a href="mailto:support@${domainOf(cfg)}">support@${domainOf(cfg)}</a>.</p>
 </div>`;
 }

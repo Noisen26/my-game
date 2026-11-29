@@ -18,7 +18,18 @@ const decode = (s) =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>');
 
-const JUNK = /(sprite|logo|favicon|icon|badge|flag|avatar|placeholder|loading|spinner|pixel|blank|transparent|tracking|banner|button|arrow|star-rating|payment|social_share)/i;
+// Matched against whole words of the file name, so "logo.png" and "site-logo@2x.png"
+// are skipped but "iconic-sunset.jpg" or "pixelart-cat.jpg" are not.
+const JUNK_WORDS = new Set(['sprite', 'sprites', 'logo', 'logos', 'favicon', 'icon', 'icons', 'badge', 'badges', 'flag', 'flags',
+  'avatar', 'avatars', 'placeholder', 'loading', 'loader', 'spinner', 'pixel', 'blank', 'transparent', 'tracking', 'button',
+  'buttons', 'arrow', 'arrows', 'payment', 'payments', 'rating', 'stars']);
+const JUNK_PHRASES = /(^|[^a-z])(social[-_]share|star[-_]rating|lazy[-_]?placeholder)([^a-z]|$)/i;
+
+function junkName(name) {
+  const stem = name.replace(/\.[a-z0-9]+$/i, '').toLowerCase();
+  if (JUNK_PHRASES.test(stem)) return true;
+  return stem.split(/[^a-z]+/).some((w) => JUNK_WORDS.has(w));
+}
 const JUNK_PATHS = [
   /media-amazon\.com\/images\/G\//, // Amazon global UI assets
   /ssl-images-amazon\.com\/images\/G\//,
@@ -36,7 +47,13 @@ function isJunk(url) {
   if (!/^https?:$/.test(u.protocol)) return true;
   if (/\.(svg|ico|gif)(\.|\?|$)/i.test(u.pathname)) return true;
   if (JUNK_PATHS.some((re) => re.test(url))) return true;
-  return JUNK.test(u.pathname.split('/').pop() || '');
+  let name = u.pathname.split('/').pop() || '';
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    /* keep as is */
+  }
+  return junkName(name);
 }
 
 /**
@@ -71,12 +88,38 @@ export function normaliseImage(url) {
     u.pathname = u.pathname.replace(/il_[^./]+\./, 'il_794xN.');
     return { url: u.href, key: `etsy:${m[1]}` };
   }
+  // WordPress / WooCommerce: name-300x300.jpg is a thumbnail of name.jpg
+  m = u.pathname.match(/^(.*\/wp-content\/uploads\/.+?)-\d{2,4}x\d{2,4}(\.(?:jpe?g|png|webp))$/i);
+  if (m) {
+    u.pathname = m[1] + m[2];
+    u.search = '';
+    return { url: u.href, key: `${host}${u.pathname}` };
+  }
   // Temu / kwcdn: strip resize parameters
   if (/kwcdn\.com$/.test(host)) {
     u.search = '';
     return { url: u.href, key: `kwcdn:${u.pathname}` };
   }
   return { url: u.href, key: `${host}${u.pathname}` };
+}
+
+/** Picks the largest candidate from a srcset ("a.jpg 400w, b.jpg 800w" or "a.jpg 1x, b.jpg 2x"). */
+export function bestFromSrcset(srcset) {
+  const parts = String(srcset).split(/,\s+|,(?=\s*(?:https?:)?\/\/)/);
+  let best = null;
+  let bestSize = -1;
+  for (const part of parts) {
+    const [url, desc = ''] = part.trim().split(/\s+/);
+    if (!url || url.startsWith('data:')) continue;
+    const m = desc.match(/^(\d+(?:\.\d+)?)([wx])$/i);
+    // Width descriptors outrank density ones; a bare URL counts as 1x.
+    const size = m ? (m[2].toLowerCase() === 'w' ? Number(m[1]) : Number(m[1]) * 400) : 400;
+    if (size >= bestSize) {
+      best = url;
+      bestSize = size;
+    }
+  }
+  return best;
 }
 
 /** Pulls candidate product-image URLs out of an HTML page, best first. */
@@ -110,18 +153,20 @@ export function extractImageUrls(htmlText, base) {
     const h = Number(tag.match(/\sheight=["']?(\d+)/i)?.[1] || 0);
     if ((w && w < 80) || (h && h < 80)) continue;
     const productish = /class=["'][^"']*(product|s-image|listing|item|gallery|zoom)/i.test(tag) ? 15 : 0;
-    for (const attr of ['data-zoom-image', 'data-old-hires', 'data-large_image', 'data-full', 'data-src', 'src']) {
+    for (const attr of ['data-zoom-image', 'data-old-hires', 'data-large_image', 'data-full', 'data-lazy-src', 'data-original', 'data-src', 'src']) {
       const v = tag.match(new RegExp(`\\s${attr}=["']([^"']+)["']`, 'i'))?.[1];
       if (v && !v.startsWith('data:')) {
         add(v, 50 + productish);
         break;
       }
     }
-    const srcset = tag.match(/\s(?:data-)?srcset=["']([^"']+)["']/i)?.[1];
-    if (srcset) add(srcset.split(',').map((s) => s.trim().split(/\s+/)[0]).filter(Boolean).pop(), 50 + productish);
+    for (const sm of tag.matchAll(/\s(?:data-(?:lazy-)?)?srcset=["']([^"']+)["']/gi)) add(bestFromSrcset(sm[1]), 50 + productish);
   }
-  for (const m of htmlText.matchAll(/<source\b[^>]*srcset=["']([^"']+)["']/gi))
-    add(m[1].split(',').map((s) => s.trim().split(/\s+/)[0]).filter(Boolean).pop(), 45);
+  for (const m of htmlText.matchAll(/<source\b[^>]*srcset=["']([^"']+)["']/gi)) add(bestFromSrcset(m[1]), 45);
+  // CSS backgrounds (inline styles and <style> blocks), including relative paths.
+  for (const m of htmlText.matchAll(/url\(\s*(?:&quot;|["'])?([^"')]+?)(?:&quot;|["'])?\s*\)/gi)) {
+    if (!m[1].startsWith('data:') && /\.(?:jpe?g|png|webp|avif)(?:[?#]|$)/i.test(m[1])) add(m[1], 30);
+  }
   // Last resort: any image URL anywhere in the page text (embedded app state).
   for (const m of htmlText.matchAll(/(?:https?:)?(?:\\?\/){2}[a-z0-9.-]+\.[a-z]{2,}(?:\\?\/[^\s"'<>()\\]*)*?\.(?:jpe?g|png|webp|avif)(?:\?[^\s"'<>\\]*)?/gi))
     add(m[0], 10);
@@ -167,7 +212,7 @@ export function detectBlock(page) {
 /** Shopify stores expose public product JSON; it lists every product image. */
 export function isShopify(page) {
   const text = page.body.subarray(0, 300_000).toString('utf8');
-  return /cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(text);
+  return /cdn\.shopify\.com|\/cdn\/shop\/|Shopify\.theme|shopify-section/i.test(text);
 }
 
 export function shopifyJsonUrl(pageUrl) {

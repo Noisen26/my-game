@@ -8,10 +8,10 @@ const shell = (title, sub, body) => html`
   ${body}
 </div>`;
 
-export const signupPage = ({ csrf, error, values = {} }) =>
+export const signupPage = ({ csrf, error, values = {}, beta }) =>
   shell(
     'Create your account',
-    'Free while in beta. Takes a minute.',
+    beta ? 'Free during the beta. Takes a minute.' : 'Start on the Free plan. Takes a minute.',
     html`${errorBlock(error)}
 <form method="post" action="/signup" class="form">
   ${csrfField(csrf)}

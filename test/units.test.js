@@ -103,7 +103,7 @@ test('takedown notices contain the legally required elements', () => {
   for (const s of ['Article 16', 'bona fide belief', 'accurate and complete', 'https://i.etsystatic.com/x.jpg']) assert.ok(dsa.includes(s), s);
   assert.equal(platformFor('https://www.etsy.com/listing/1').name, 'Etsy');
   assert.equal(platformFor('https://www.amazon.de/dp/1').name, 'Amazon');
-  assert.equal(platformFor('https://evil-etsy.com.example/').name, 'Other marketplaces');
+  assert.equal(platformFor('https://evil-etsy.com.example/').name, 'Other shops and marketplaces');
 });
 
 test('login redirect target must be local', () => {

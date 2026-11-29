@@ -312,3 +312,8 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .mail-body pre, .mail-reply pre { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
 .mail-body { margin: 1rem 0; box-shadow: none; }
 .mail-reply { margin: 1rem 0; box-shadow: none; border-left: 4px solid var(--ok); }
+
+.table { min-width: 620px; }
+.table-wrap { -webkit-overflow-scrolling: touch; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
+fieldset.plain:disabled { opacity: .55; }

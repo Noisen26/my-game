@@ -69,6 +69,14 @@ ${recentMatches.length ? matchTable(recentMatches, artworksById) : html`<p class
   );
 }
 
+const fileOf = (url) => {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || '').slice(0, 80);
+  } catch {
+    return '';
+  }
+};
+
 function matchTable(rows, artworksById) {
   return html`<div class="table-wrap"><table class="table">
 <thead><tr><th>Artwork</th><th>Found on</th><th>Similarity</th><th>Found</th><th>Status</th><th></th></tr></thead>
@@ -76,7 +84,8 @@ function matchTable(rows, artworksById) {
     const a = artworksById[m.artwork_id];
     return html`<tr>
     <td>${a ? a.title : m.artwork_id}</td>
-    <td><a href="${m.page_url}" rel="noopener noreferrer nofollow" target="_blank">${hostOf(m.page_url)}</a> ${sourceBadge(m)}</td>
+    <td><a href="${m.page_url}" rel="noopener noreferrer nofollow" target="_blank">${hostOf(m.page_url)}</a> ${sourceBadge(m)}
+      <div class="small muted trunc" title="${m.image_url}">${fileOf(m.image_url)}</div></td>
     <td>${similarity(m)}</td>
     <td>${fmtDay(m.found_at)}</td>
     <td>${statusBadge(m.status)}</td>
@@ -103,16 +112,24 @@ ${items.length
   );
 }
 
-export function uploadPage({ csrf, error, values = {}, conflict, searchEnabled }) {
+export function uploadPage({ csrf, error, values = {}, conflict, searchEnabled, plan, used = 0 }) {
+  const full = plan && used >= plan.artworks;
   return dashShell(
     '/dashboard/artworks',
     html`
 ${pageHead('Register an artwork', 'Upload the original, full-resolution file. It is never published.')}
+${full
+  ? html`<div class="flash flash-err">You have registered ${used} of the ${plan.artworks} artworks included in the ${plan.name} plan.
+      <a href="/dashboard/billing">Upgrade</a> or delete an artwork to register more.</div>`
+  : plan && used >= plan.artworks - 1 && !error
+    ? html`<p class="small muted">${plan.artworks - used} artwork left on the ${plan.name} plan.</p>`
+    : ''}
 ${errorBlock(error)}
 ${conflict ? html`<p class="small">Existing registration: <a href="/a/${conflict}">/a/${conflict}</a>. If you believe this is your work, use “Report a false claim” on that page.</p>` : ''}
 <div class="two-col">
   <form method="post" action="/dashboard/upload" enctype="multipart/form-data" class="form card-form">
     ${csrfField(csrf)}
+    <fieldset ${full ? 'disabled' : ''} class="plain">
     <label>Original file <input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/tiff" required>
       <small class="muted">JPEG, PNG, WebP or TIFF, up to 40 MB</small></label>
     <label>Title <input name="title" required maxlength="120" value="${values.title}"></label>
@@ -134,6 +151,7 @@ ${conflict ? html`<p class="small">Existing registration: <a href="/a/${conflict
           <span>Search the whole web for copies every week. A downscaled copy of the image is sent to our search provider for this; it is not published.</span></label>`
       : ''}
     <button class="btn">Register and protect</button>
+    </fieldset>
   </form>
   <div class="aside">
     <h3>What happens</h3>
@@ -150,7 +168,7 @@ ${conflict ? html`<p class="small">Existing registration: <a href="/a/${conflict
   );
 }
 
-export function artworkEdit({ csrf, a, src, matches, search, discovery, views = 0 }) {
+export function artworkEdit({ csrf, a, src, matches, search, discovery, views = 0, plan = { hot: 0, marketplaces: false, manualSearch: false } }) {
   const hot = discovery.isHot(a);
   return dashShell(
     '/dashboard/artworks',
@@ -190,7 +208,10 @@ ${pageHead(a.title, html`Registered ${fmtDate(a.created_at)} · <a href="/a/${a.
     </form>
     <section class="card-form hotmode ${hot ? 'is-hot' : ''}">
       <h3>${hot ? '🔥 Close watch is on' : 'Close watch'}</h3>
-      ${hot
+      ${!hot && !plan.hot
+        ? html`<p class="small">Copies appear within days of a work starting to trend. Close watch searches for this work every day for a few weeks.</p>
+          <p class="small"><a href="/dashboard/billing">Available on the Artist and Studio plans →</a></p>`
+        : hot
         ? html`<p class="small">Until ${fmtDay(a.hot_until)} (${a.hot_reason}): searched every day instead of every week.</p>
           <form method="post" action="/dashboard/artworks/${a.id}/hot" class="inline">${csrfField(csrf)}<input type="hidden" name="on" value="0">
             <button class="btn btn-small btn-ghost">Turn off</button></form>`
@@ -198,6 +219,9 @@ ${pageHead(a.title, html`Registered ${fmtDate(a.created_at)} · <a href="/a/${a.
             It also turns on by itself when a copy is found or the artwork gets many views.</p>
           <form method="post" action="/dashboard/artworks/${a.id}/hot" class="inline">${csrfField(csrf)}<input type="hidden" name="on" value="1">
             <button class="btn btn-small">It's trending: watch closely</button></form>`}
+      ${plan.hot && !search.enabled && !discovery.enabled
+        ? html`<p class="small muted">Web and marketplace search are not set up on this server yet, so close watch has no effect until they are.</p>`
+        : ''}
       <p class="small muted">${views} view${views === 1 ? '' : 's'} on ARTGUARD in the last 7 days.</p>
     </section>
     ${discovery.enabled
@@ -205,16 +229,20 @@ ${pageHead(a.title, html`Registered ${fmtDate(a.created_at)} · <a href="/a/${a.
           <h3>New marketplace listings</h3>
           <p class="small">Searches the newest listings on ${discovery.providers.join(' and ')} through their official APIs.</p>
           <p class="small">${a.last_market_search_at ? html`Last searched ${fmtDate(a.last_market_search_at)}: ${a.last_market_status}` : 'Not searched yet.'}</p>
-          <form method="post" action="/dashboard/artworks/${a.id}/market" class="inline">${csrfField(csrf)}
-            <button class="btn btn-small btn-ghost">Search new listings now</button></form>
+          ${plan.marketplaces
+            ? html`<form method="post" action="/dashboard/artworks/${a.id}/market" class="inline">${csrfField(csrf)}
+            <button class="btn btn-small btn-ghost">Search new listings now</button></form>`
+            : html`<p class="small"><a href="/dashboard/billing">Searching on demand is included in the Artist and Studio plans →</a></p>`}
         </section>`
       : ''}
     <section class="card-form websearch">
       <h3>Web search</h3>
       ${search.enabled
         ? html`<p class="small">${a.last_searched_at ? html`Last searched ${fmtDate(a.last_searched_at)}: ${a.last_search_status}` : 'Not searched yet.'}</p>
-          <form method="post" action="/dashboard/artworks/${a.id}/search" class="inline">${csrfField(csrf)}
-            <button class="btn btn-small btn-ghost">Search the web now</button></form>
+          ${plan.manualSearch
+            ? html`<form method="post" action="/dashboard/artworks/${a.id}/search" class="inline">${csrfField(csrf)}
+            <button class="btn btn-small btn-ghost">Search the web now</button></form>`
+            : html`<p class="small"><a href="/dashboard/billing">Searching on demand is included in the Artist and Studio plans →</a></p>`}
           <p class="small muted">Finds pages anywhere on the web that show this artwork. Every result is checked against your
           registration before it is listed. At most once a day per artwork.</p>`
         : html`<p class="small muted">Not available on this server yet.</p>`}
@@ -340,7 +368,7 @@ ${m.verified === 0
   <div class="platform">
     <h3>${platform.name}</h3>
     <p>${platform.how}</p>
-    <a class="btn" href="${platform.url}" rel="noopener noreferrer" target="_blank">Open reporting form ↗</a>
+    ${platform.url ? html`<a class="btn" href="${platform.url}" rel="noopener noreferrer" target="_blank">Open reporting form ↗</a>` : ''}
   </div>
   ${missingLegal
     ? html`<div class="flash flash-err">Formal notices require your legal name and postal address.

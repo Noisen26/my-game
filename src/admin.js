@@ -30,6 +30,24 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
       db.run('UPDATE users SET suspended_at = ?, suspended_reason = ? WHERE id = ? AND is_admin = 0', now(), reason, userId);
       db.run('DELETE FROM sessions WHERE user_id = ?', userId);
     });
+    notifyAccount(userId, true, reason);
+  };
+  // Tells the account owner that it was suspended or reinstated. Best effort.
+  const notifyAccount = (userId, suspended, note = '') => {
+    const u = db.one('SELECT * FROM users WHERE id = ?', userId);
+    if (!u?.email_verified_at) return;
+    const domain = new URL(cfg.baseUrl).hostname;
+    mailer
+      .send({
+        to: u.email,
+        subject: suspended ? `${cfg.siteName}: your account has been suspended` : `${cfg.siteName}: your account has been reinstated`,
+        text: suspended
+          ? `Hi ${u.display_name},\n\nYour ${cfg.siteName} account has been suspended by our moderators${note ? `:\n\n${note}` : '.'}\n\n` +
+            `While it is suspended you cannot sign in, and your public pages are hidden. If you believe this is a mistake, ` +
+            `write to support@${domain} with evidence that the works you registered are yours.\n\n- ${cfg.siteName}`
+          : `Hi ${u.display_name},\n\nYour ${cfg.siteName} account has been reinstated. You can sign in again at ${cfg.baseUrl}/login.\n\n- ${cfg.siteName}`,
+      })
+      ?.catch?.(() => {});
   };
   const notifyOwner = async (owner, a, what, note) =>
     owner.email_verified_at &&
@@ -136,8 +154,9 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
     const conds = [];
     const params = [];
     if (q) {
-      conds.push('(u.email LIKE ? OR u.handle LIKE ? OR u.display_name LIKE ?)');
-      params.push(`%${q}%`, `%${q}%`, `%${q}%`);
+      conds.push(`(u.email LIKE ? ESCAPE '\\' OR u.handle LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\')`);
+      const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      params.push(like, like, like);
     }
     if (filter === 'suspended') conds.push('u.suspended_at IS NOT NULL');
     if (filter === 'admin') conds.push('u.is_admin = 1');
@@ -184,8 +203,10 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
   });
 
   r.post('/users/:id/unsuspend', csrf, loadUser, (req, res) => {
+    const was = !!req.target.suspended_at;
     db.run(`UPDATE users SET suspended_at = NULL, suspended_reason = '' WHERE id = ?`, req.target.id);
     log(req, 'user.unsuspend', `@${req.target.handle}`);
+    if (was) notifyAccount(req.target.id, false);
     res.redirect(303, `/admin/users/${req.target.id}?msg=updated`);
   });
 
@@ -276,6 +297,7 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
   const mailAction = (action, apply, back) =>
     r.post(`/inbox/:id/${action}`, csrf, loadMail, (req, res) => {
       apply(req.mail.id);
+      log(req, `inbox.${action}`, `#${req.mail.id} from ${req.mail.from_addr}`);
       res.redirect(303, back(req.mail.id));
     });
   mailAction('archive', (id) => db.run('UPDATE inbox SET archived_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?', now(), now(), id), () => '/admin/inbox');

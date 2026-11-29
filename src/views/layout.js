@@ -1,4 +1,13 @@
 import { html } from '../html.js';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { ROOT } from '../config.js';
+
+// Changes whenever the stylesheet or script changes, so browsers never keep stale copies.
+const ASSET_VERSION = createHash('sha256')
+  .update(['style.css', 'app.js'].map((f) => readFileSync(`${ROOT}/public/${f}`)).join(''))
+  .digest('hex')
+  .slice(0, 10);
 
 export const csrfField = (csrf) => html`<input type="hidden" name="_csrf" value="${csrf}">`;
 
@@ -18,7 +27,10 @@ const FLASH = {
   'password-changed': ['ok', 'Password changed. Other sessions have been signed out.'],
   'reset-sent': ['ok', 'If an account exists for that address, a reset link has been sent.'],
   'reset-done': ['ok', 'Password updated. You can sign in now.'],
-  'watch-added': ['ok', 'Page added to monitoring. It has been scanned once and will be re-scanned automatically.'],
+  'watch-added': ['ok', 'Page added to monitoring and scanned once. See the result below; it will be re-scanned automatically.'],
+  'watch-added-failed': ['err', 'Page added, but the first scan did not work. See the reason in the list below; it will be tried again automatically.'],
+  'watch-paused': ['ok', 'Monitoring paused for that page.'],
+  'watch-resumed': ['ok', 'Monitoring resumed for that page.'],
   'dispute-sent': ['ok', 'Thank you. Your report has been received and will be reviewed.'],
   'signed-out': ['ok', 'You have been signed out.'],
   'market-done': ['ok', 'Marketplace search finished. See the result below; new matches are listed under Matches.'],
@@ -55,7 +67,7 @@ export function layout(ctx, { title, body, description = '', wide = false }) {
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=${ASSET_VERSION}">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -102,7 +114,7 @@ ${body}
     </nav>
   </div>
 </footer>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=${ASSET_VERSION}"></script>
 </body>
 </html>`;
 }

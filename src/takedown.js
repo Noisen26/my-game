@@ -34,9 +34,9 @@ export const PLATFORMS = [
 ];
 
 export const GENERIC = {
-  name: 'Other marketplaces',
-  url: 'https://www.stopfakes.gov/business-tools/retailer-reporting',
-  how: 'Most marketplaces have a copyright or IP report form (often under "Legal", "IP policy" or "Report infringement"). Independent web shops can be reported to their hosting provider; many shops on custom domains are hosted by Shopify.',
+  name: 'Other shops and marketplaces',
+  url: null,
+  how: 'Look for a copyright or intellectual-property report form on the site (often linked from "Legal", "IP policy", "Report" or the footer). Independent web shops can also be reported to their hosting provider or shop platform: many shops on their own domain run on Shopify, WooCommerce or Wix, which all have copyright report forms. Send the notice below.',
 };
 
 export function platformFor(url) {
@@ -76,7 +76,7 @@ To whom it may concern,
 I am submitting this notice under Article 16 of Regulation (EU) 2022/2065 (Digital Services Act).
 
 1. Explanation of why the content is illegal:
-The content at the location below reproduces and offers for sale my original artwork without my permission. I am the author and sole copyright holder of the work. Reproduction and distribution without authorisation infringes my exclusive rights under Directive 2001/29/EC and the applicable national copyright law.
+The content at the location below reproduces and offers for sale my original artwork without my permission. I am the copyright holder of the work, or am authorised to act on behalf of the copyright holder. Reproduction and distribution without authorisation infringes my exclusive rights under Directive 2001/29/EC and the applicable national copyright law.
 
 2. Exact electronic location of the content:
 ${match.page_url}

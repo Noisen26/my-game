@@ -69,7 +69,9 @@ describe('e-mail verification', () => {
     assert.equal(msgOf(r), 'email-verified');
     assert.ok(env.ctx.db.one(`SELECT email_verified_at FROM users WHERE handle = 'newbie'`).email_verified_at);
     assert.ok(!(await c.text('/dashboard')).html.includes('Confirm your e-mail address ('));
-    assert.equal((await c.get(`/verify-email?token=${lastMailTo(env, 'newbie@example.com').text.match(/token=([\w-]+)/)[1]}`)).status, 400, 'single use');
+    const reused = await c.get(`/verify-email?token=${lastMailTo(env, 'newbie@example.com').text.match(/token=([\w-]+)/)[1]}`);
+    assert.equal(reused.headers.get('location'), '/dashboard?msg=email-verified', 'single use: an already confirmed user is just told so');
+    assert.equal((await env.client().get(`/verify-email?token=${lastMailTo(env, 'newbie@example.com').text.match(/token=([\w-]+)/)[1]}`)).status, 400, 'single use');
     const id = env.ctx.db.one('SELECT id FROM matches').id;
     assert.match((await c.text(`/dashboard/matches/${id}`)).html, /penalty of perjury/);
   });

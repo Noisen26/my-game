@@ -9,7 +9,7 @@ import { openDb, now } from './db.js';
 import { html } from './html.js';
 import { loadSecrets, verifyCertificate } from './timestamp.js';
 import { createArtworks, UserError } from './artworks.js';
-import { createMonitor } from './monitor.js';
+import { createMonitor, friendlyError } from './monitor.js';
 import { createMailer } from './mailer.js';
 import { validateUrl } from './fetcher.js';
 import { buildNotice, platformFor, NOTICE_TYPES } from './takedown.js';
@@ -136,6 +136,7 @@ export async function createApp(overrides = {}) {
   app.get('/.well-known/tdmrep.json', (_q, r) => r.json([{ location: '/', 'tdm-reservation': 1 }]));
   app.get('/.well-known/signing-key.pem', (_q, r) => r.type('text').set('X-Key-Id', secrets.keyId).send(secrets.publicPem));
   app.get('/healthz', (_q, r) => r.json({ ok: true }));
+  app.get('/favicon.ico', (_q, r) => r.redirect(301, '/static/favicon.svg'));
   // Stripe webhooks: raw body for signature verification, no CSRF (authenticated by signature).
   app.post('/stripe/webhook', express.raw({ type: '*/*', limit: '1mb' }), ah((req, res) => billing.webhook(req, res)));
   // Mail for @artguard.me, delivered and signed by the Cloudflare mail Worker.
@@ -272,13 +273,14 @@ export async function createApp(overrides = {}) {
   });
 
   // ------------------------------------------------------------------ auth
-  app.get('/signup', (req, res) => (req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf }) })));
+  app.get('/signup', (req, res) => (req.user ? res.redirect('/dashboard') : render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, beta: !!cfg.signupPlan }) })));
   app.post('/signup', authLimit, csrf, ah(async (req, res) => {
     const values = { display_name: str(req.body.display_name, 80), handle: str(req.body.handle, 30), email: str(req.body.email, 200).toLowerCase() };
     const password = typeof req.body.password === 'string' ? req.body.password : '';
-    const fail = (error) => render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, error, values }) }, 400);
+    const fail = (error) => render(req, res, { title: 'Sign up', body: auth.signupPage({ csrf: req.csrf, error, values, beta: !!cfg.signupPlan }) }, 400);
     if (!values.display_name) return fail('Enter your artist name.');
-    if (!HANDLE_RE.test(values.handle) || RESERVED.has(values.handle.toLowerCase())) return fail('Choose a different profile address (3–30 letters, numbers, - or _).');
+    if (!HANDLE_RE.test(values.handle)) return fail('Your profile address can use 3–30 letters, numbers, - or _.');
+    if (RESERVED.has(values.handle.toLowerCase())) return fail('That profile address is reserved. Choose another one.');
     if (!EMAIL_RE.test(values.email)) return fail('Enter a valid e-mail address.');
     if (password.length < 10 || password.length > 200) return fail('Your password must be at least 10 characters.');
     if (req.body.terms !== '1') return fail('You need to accept the terms.');
@@ -298,6 +300,7 @@ export async function createApp(overrides = {}) {
 
   app.get('/verify-email', (req, res) => {
     const r = emailVerify.consume(req.query.token);
+    if (r.error && req.user?.email_verified_at) return res.redirect(303, '/dashboard?msg=email-verified');
     if (r.error) return render(req, res, { title: 'Verify e-mail', body: html`<div class="empty"><h1>Could not verify</h1><p>${r.error}</p></div>` }, 400);
     res.redirect(303, req.user?.id === r.userId ? '/dashboard?msg=email-verified' : '/login?msg=email-verified');
   });
@@ -378,7 +381,8 @@ export async function createApp(overrides = {}) {
 
   d.get('/artworks', (req, res) => dash_(req, res, 'Artworks', dash.artworksList({ items: artworks.byUser(req.user.id), thumb })));
 
-  d.get('/upload', (req, res) => dash_(req, res, 'Register artwork', dash.uploadPage({ csrf: req.csrf, searchEnabled: websearch.enabled })));
+  const uploadLimits = (user) => ({ plan: planOf(user), used: db.one('SELECT COUNT(*) n FROM artworks WHERE user_id = ?', user.id).n });
+  d.get('/upload', (req, res) => dash_(req, res, 'Register artwork', dash.uploadPage({ csrf: req.csrf, searchEnabled: websearch.enabled, ...uploadLimits(req.user) })));
   d.post('/upload', heavyLimit, uploadImage, csrf, ah(async (req, res) => {
     const values = {
       title: str(req.body.title, 120), year: str(req.body.year, 10), medium: str(req.body.medium, 80),
@@ -386,7 +390,7 @@ export async function createApp(overrides = {}) {
       webSearch: req.body.web_search === '1',
       keywords: str(req.body.keywords, 300),
     };
-    const fail = (error, conflict) => dash_(req, res, 'Register artwork', dash.uploadPage({ csrf: req.csrf, error, values, conflict, searchEnabled: websearch.enabled }), 400);
+    const fail = (error, conflict) => dash_(req, res, 'Register artwork', dash.uploadPage({ csrf: req.csrf, error, values, conflict, searchEnabled: websearch.enabled, ...uploadLimits(req.user) }), 400);
     if (!req.file) return fail('Choose an image file (JPEG, PNG, WebP or TIFF).');
     if (!values.title) return fail('Give your artwork a title.');
     const limit = planOf(req.user).artworks;
@@ -410,7 +414,7 @@ export async function createApp(overrides = {}) {
   };
   d.get('/artworks/:id', ownArtwork, (req, res) => {
     const matches = db.all('SELECT * FROM matches WHERE artwork_id = ? ORDER BY found_at DESC', req.artwork.id);
-    dash_(req, res, req.artwork.title, dash.artworkEdit({ csrf: req.csrf, a: req.artwork, src: preview(req.artwork.id), matches, search: websearch, discovery, views: db.one(`SELECT COALESCE(SUM(n), 0) n FROM artwork_views WHERE artwork_id = ? AND day >= ?`, req.artwork.id, new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)).n }));
+    dash_(req, res, req.artwork.title, dash.artworkEdit({ csrf: req.csrf, plan: planOf(req.user), a: req.artwork, src: preview(req.artwork.id), matches, search: websearch, discovery, views: db.one(`SELECT COALESCE(SUM(n), 0) n FROM artwork_views WHERE artwork_id = ? AND day >= ?`, req.artwork.id, new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)).n }));
   });
   d.post('/artworks/:id', csrf, ownArtwork, (req, res) => {
     artworks.update(req.artwork.id, {
@@ -483,14 +487,14 @@ export async function createApp(overrides = {}) {
       );
       if (!r.changes) return fail('You are already monitoring that page.');
       const w = db.one('SELECT * FROM watches WHERE id = ?', Number(r.lastInsertRowid));
-      await monitor.scanWatch(w);
-      return res.redirect(303, '/dashboard/monitor?msg=watch-added');
+      const status = await monitor.scanWatch(w);
+      return res.redirect(303, `/dashboard/monitor?msg=${/^OK/.test(status) ? 'watch-added' : 'watch-added-failed'}`);
     }
     try {
       const scanResult = await monitor.scan(req.user.id, url);
       dash_(req, res, 'Monitor', monitorView(req, { scanResult }));
     } catch (e) {
-      fail(`Could not scan that page: ${e.message}`);
+      fail(`Could not scan that page: ${friendlyError(e)}`);
     }
   }));
   const ownWatch = (req, res, next) => {
@@ -505,7 +509,7 @@ export async function createApp(overrides = {}) {
   }));
   d.post('/monitor/:id/toggle', csrf, ownWatch, (req, res) => {
     db.run('UPDATE watches SET active = 1 - active WHERE id = ?', req.watch.id);
-    res.redirect(303, '/dashboard/monitor');
+    res.redirect(303, `/dashboard/monitor?msg=${req.watch.active ? 'watch-paused' : 'watch-resumed'}`);
   });
   d.post('/monitor/:id/delete', csrf, ownWatch, (req, res) => {
     db.run('DELETE FROM watches WHERE id = ?', req.watch.id);
@@ -620,7 +624,7 @@ export async function createApp(overrides = {}) {
       cfg, csrf: req.csrf, user: req.user, billing, interval: req.query.interval === 'yearly' ? 'yearly' : 'monthly',
       usage: {
         artworks: db.one('SELECT COUNT(*) n FROM artworks WHERE user_id = ?', req.user.id).n,
-        watches: db.one('SELECT COUNT(*) n FROM watches WHERE user_id = ? AND active = 1', req.user.id).n,
+        watches: db.one('SELECT COUNT(*) n FROM watches WHERE user_id = ?', req.user.id).n,
         hot: db.one('SELECT COUNT(*) n FROM artworks WHERE user_id = ? AND hot_until > ?', req.user.id, now()).n,
       },
       ...extra,

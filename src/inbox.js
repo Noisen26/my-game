@@ -58,7 +58,7 @@ export function createInbox({ db, cfg, mailer, log = console }) {
       `INSERT INTO inbox (mailbox, to_addr, from_addr, from_name, reply_to, subject, body, message_id, in_reply_to, references_hdr, attachments, received_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       mailbox, to, String(from.address || envelopeFrom || '').toLowerCase(), from.name || '', mail.replyTo?.value?.[0]?.address || '',
-      (mail.subject || '(no subject)').slice(0, 500), text.slice(0, 200_000), mail.messageId || '', mail.inReplyTo || '',
+      (mail.subject || '(no subject)').slice(0, 500), (text.length > 200_000 ? `${text.slice(0, 200_000)}\n\n[Message truncated here. Download the original .eml to read all of it.]` : text), mail.messageId || '', mail.inReplyTo || '',
       Array.isArray(mail.references) ? mail.references.join(' ') : mail.references || '',
       JSON.stringify((mail.attachments || []).map((a) => ({ name: a.filename || 'attachment', type: a.contentType, size: a.size }))), now(),
     );
