@@ -5,6 +5,7 @@
 import { safeFetch, validateUrl, userAgent } from './fetcher.js';
 import { fingerprint, sha256, SUSPECT_CROPS } from './imaging.js';
 import { stampDigest } from './timestamp.js';
+import { parseOts, serializeOts, upgrade, verifyBitcoin } from './ots.js';
 import { extractImageUrls, detectBlock, isShopify, shopifyJsonUrl, shopifyImages, normaliseImage } from './extract.js';
 import { now } from './db.js';
 import { planSql } from './plans.js';
@@ -184,6 +185,64 @@ export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
     }
   }
 
+  /**
+   * Turns pending timestamp receipts into complete Bitcoin proofs: asks the
+   * calendars for the finished path, then checks it against the actual block
+   * header before showing the artwork as confirmed.
+   */
+  const otsFetch = (url, accept) =>
+    safeFetch(url, { ...fetchOpts, ua: userAgent(cfg.baseUrl), maxBytes: 64 * 1024, accept, timeoutMs: 20_000 });
+  const trustedCalendars = new Set(cfg.otsCalendars.map((c) => new URL(c).origin));
+  async function fetchHeader(height) {
+    for (const api of cfg.bitcoinApis) {
+      try {
+        const hash = await otsFetch(`${api.replace(/\/$/, '')}/block-height/${height}`, 'text/plain');
+        if (hash.status !== 200) continue;
+        const hdr = await otsFetch(`${api.replace(/\/$/, '')}/block/${hash.body.toString('utf8').trim()}/header`, 'text/plain');
+        if (hdr.status === 200) return Buffer.from(hdr.body.toString('utf8').trim(), 'hex');
+      } catch {
+        /* try the next explorer */
+      }
+    }
+    return null;
+  }
+
+  async function confirmTimestamps({ minAgeMinutes = 20, recheckMinutes = 60, limit = 30 } = {}) {
+    const t = Date.now();
+    const rows = db.all(
+      `SELECT id, ots_proof FROM artworks WHERE ots_status = 'pending' AND ots_proof IS NOT NULL AND created_at < ?
+         AND (ots_checked_at IS NULL OR ots_checked_at < ?) ORDER BY created_at LIMIT ?`,
+      new Date(t - minAgeMinutes * 60e3).toISOString(), new Date(t - recheckMinutes * 60e3).toISOString(), limit,
+    );
+    let confirmed = 0;
+    for (const r of rows) {
+      try {
+        const proof = parseOts(Buffer.from(r.ots_proof));
+        const res = await upgrade(proof, {
+          allowCalendar: (u) => trustedCalendars.has(u) || /^https:\/\/([a-z0-9-]+\.)*calendar\.opentimestamps\.org$/.test(u),
+          fetchCalendar: async (uri, hex) => {
+            const resp = await otsFetch(`${uri}/timestamp/${hex}`, 'application/vnd.opentimestamps.v1');
+            return resp.status === 200 ? resp.body : null;
+          },
+        });
+        const block = res.bitcoin.length ? await verifyBitcoin(res.bitcoin, { fetchHeader }) : null;
+        if (block) {
+          db.run(
+            `UPDATE artworks SET ots_status = 'confirmed', ots_proof = ?, ots_block_height = ?, ots_block_time = ?, ots_checked_at = ? WHERE id = ?`,
+            serializeOts(res.proof), block.height, block.time, now(), r.id,
+          );
+          confirmed++;
+        } else {
+          db.run('UPDATE artworks SET ots_proof = ?, ots_checked_at = ? WHERE id = ?', res.changed ? serializeOts(res.proof) : Buffer.from(r.ots_proof), now(), r.id);
+        }
+      } catch (e) {
+        db.run('UPDATE artworks SET ots_checked_at = ? WHERE id = ?', now(), r.id);
+        log.warn?.(`[ots] confirm ${r.id}: ${e.message}`);
+      }
+    }
+    return confirmed;
+  }
+
   async function runDue() {
     const cutoff = new Date(Date.now() - cfg.rescanHours * 3600e3).toISOString();
     // Only the oldest N active pages per user are scanned, N from their plan.
@@ -197,6 +256,7 @@ export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
     );
     for (const w of due) await scanWatch(w);
     await stampPending();
+    await confirmTimestamps();
     for (const job of jobs) await job();
   }
 
@@ -213,6 +273,7 @@ export function createMonitor({ db, cfg, artworks, mailer, log = console }) {
     onMatches: (fn) => matchHooks.push(fn),
     recordMatches,
     stampPending,
+    confirmTimestamps,
     runDue,
     /** Extra work to run on each scheduler tick (e.g. web search). */
     addJob: (fn) => jobs.push(fn),

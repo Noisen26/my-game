@@ -193,6 +193,10 @@ const MIGRATIONS = [
     body TEXT NOT NULL,
     sent_at TEXT NOT NULL
   );`,
+  // 7: complete (Bitcoin-confirmed) OpenTimestamps proofs
+  `ALTER TABLE artworks ADD COLUMN ots_block_height INTEGER;
+  ALTER TABLE artworks ADD COLUMN ots_block_time TEXT;
+  ALTER TABLE artworks ADD COLUMN ots_checked_at TEXT;`,
 ];
 
 export function openDb(dataDir) {

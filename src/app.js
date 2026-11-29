@@ -188,6 +188,10 @@ export async function createApp(overrides = {}) {
       algorithm: 'Ed25519',
       publicKey: `${cfg.baseUrl}/.well-known/signing-key.pem`,
       howToVerify: 'Verify the Ed25519 signature (base64) over the UTF-8 bytes of payloadCanonical using the public key.',
+      bitcoinTimestamp:
+        a.ots_status === 'confirmed'
+          ? { status: 'confirmed', blockHeight: a.ots_block_height, blockTime: a.ots_block_time, proof: `${cfg.baseUrl}/a/${a.id}/proof.ots` }
+          : { status: a.ots_status },
     });
   });
 

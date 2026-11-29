@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { createApp } from '../src/app.js';
 
@@ -111,16 +112,39 @@ export class Client {
 /** Starts a throw-away instance of the app (and a fake OTS calendar). */
 export async function startApp(overrides = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'artguard-test-'));
+  // A fake OpenTimestamps calendar that is also a fake Bitcoin block explorer.
+  const cal = { confirmed: false, blocks: new Map(), nextHeight: 900000 };
+  const varbytes = (b) => Buffer.concat([Buffer.from([b.length]), b]);
   const calendar = http.createServer((req, res) => {
-    let n = 0;
-    req.on('data', (c) => (n += c.length));
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      if (req.method !== 'POST' || req.url !== '/digest' || n !== 32) return res.writeHead(400).end();
-      // pending attestation: append op + 4 bytes, then attestation tag (fake but well-formed bytes)
-      res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from('f00401020304000083dfe30d2ef90c8e', 'hex'));
+      const body = Buffer.concat(chunks);
+      if (req.method === 'POST' && req.url === '/digest' && body.length === 32) {
+        // append 01020304, then a pending attestation pointing back at this calendar
+        const uri = Buffer.from(cal.url);
+        return res.writeHead(200).end(Buffer.concat([Buffer.from('f0040102030400', 'hex'), Buffer.from('83dfe30d2ef90c8e', 'hex'), varbytes(varbytes(uri))]));
+      }
+      let m = req.url.match(/^\/timestamp\/([0-9a-f]+)$/);
+      if (m) {
+        if (!cal.confirmed) return res.writeHead(404).end('Pending confirmation in Bitcoin blockchain');
+        const height = cal.nextHeight++;
+        cal.blocks.set(height, createHash('sha256').update(Buffer.from(m[1], 'hex')).digest()); // merkle root = sha256(commitment)
+        const h = []; let v = height; do { let b = v & 0x7f; v >>= 7; if (v) b |= 0x80; h.push(b); } while (v);
+        return res.writeHead(200).end(Buffer.concat([Buffer.from('0800', 'hex'), Buffer.from('0588960d73d71901', 'hex'), varbytes(Buffer.from(h))]));
+      }
+      if ((m = req.url.match(/^\/block-height\/(\d+)$/))) return cal.blocks.has(+m[1]) ? res.writeHead(200).end(`blk${m[1]}`) : res.writeHead(404).end();
+      if ((m = req.url.match(/^\/block\/blk(\d+)\/header$/))) {
+        const header = Buffer.alloc(80);
+        cal.blocks.get(+m[1]).copy(header, 36);
+        header.writeUInt32LE(1764420000, 68); // 2025-11-29T12:40:00Z
+        return res.writeHead(200).end(header.toString('hex'));
+      }
+      res.writeHead(400).end();
     });
   });
   await new Promise((r) => calendar.listen(0, '127.0.0.1', r));
+  cal.url = `http://127.0.0.1:${calendar.address().port}`;
   const app = await createApp({
     dataDir: dir,
     scheduler: false,
@@ -129,7 +153,8 @@ export async function startApp(overrides = {}) {
     rateLimitMultiplier: 100,
     signupPlan: 'studio', // like a beta tester; billing tests override this
     baseUrl: 'http://localhost:3999',
-    otsCalendars: [`http://127.0.0.1:${calendar.address().port}`],
+    otsCalendars: [cal.url],
+    bitcoinApis: [cal.url],
     ...overrides,
   });
   const server = app.listen(0, '127.0.0.1');
@@ -140,6 +165,7 @@ export async function startApp(overrides = {}) {
     base,
     dir,
     ctx: app.locals.ctx,
+    calendar: cal,
     client: (ua) => new Client(base, ua, app.locals.ctx),
     async stop() {
       await new Promise((r) => server.close(r));

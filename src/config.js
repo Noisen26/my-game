@@ -21,6 +21,8 @@ export function loadConfig(overrides = {}) {
       .map((s) => s.trim())
       .filter(Boolean),
     scheduler: env.DISABLE_SCHEDULER !== '1',
+    // Public Bitcoin block explorers (Esplora API) used to check confirmed timestamps against block headers
+    bitcoinApis: (env.BITCOIN_APIS || 'https://blockstream.info/api,https://mempool.space/api').split(',').map((s) => s.trim()).filter(Boolean),
     // Header carrying the real visitor IP from a CDN, e.g. cf-connecting-ip behind Cloudflare.
     // Only set this when the origin accepts traffic from the CDN alone, otherwise it can be spoofed.
     clientIpHeader: (env.CLIENT_IP_HEADER || '').toLowerCase() || null,

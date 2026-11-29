@@ -84,7 +84,7 @@ ${pageHead('How it works', 'What we do to protect your work, and what no service
     <li>copyright and "no AI training" statements embedded in the preview's EXIF metadata (location and camera metadata are stripped);</li>
     <li>a <strong>SHA-256 fingerprint</strong> of the exact original file, and perceptual fingerprints used to recognise copies;</li>
     <li>a <strong>signed registration certificate</strong> (Ed25519) that anyone can verify against our <a href="/.well-known/signing-key.pem">published key</a>;</li>
-    <li>an <strong>OpenTimestamps proof</strong>: the fingerprint is submitted to public calendar servers and anchored in the Bitcoin blockchain within a few hours. Download the <code>.ots</code> file from the artwork page and keep it with your original. It proves the file existed at that time, even if ${cfg.siteName} disappears.</li>
+    <li>an <strong>OpenTimestamps proof</strong>: the fingerprint is submitted to public calendar servers and anchored in the Bitcoin blockchain within a few hours. Within a few hours ${cfg.siteName} fetches the finished proof, checks it against the Bitcoin block itself and shows the block number on the artwork page. Download the <code>.ots</code> file and keep it with your original: it proves the file existed at that time, even if ${cfg.siteName} disappears.</li>
   </ul>
 
   <h2>2. Show it without handing it over</h2>
@@ -159,7 +159,12 @@ ${items.length ? html`<div class="grid">${items.map((a) => artCard({ ...a, displ
 }
 
 export function artworkPage({ cfg, a, src, isOwner, csrf, certValid }) {
-  const otsLabel = { queued: 'Queued for submission', pending: 'Submitted - confirmed in the Bitcoin blockchain within a few hours', failed: 'Calendar unreachable - retrying automatically' }[a.ots_status];
+  const otsLabel =
+    a.ots_status === 'confirmed'
+      ? html`<span class="badge badge-ok">✓ Confirmed</span> in Bitcoin block
+          <a href="https://mempool.space/block/${a.ots_block_height}" rel="noopener noreferrer nofollow" target="_blank">#${a.ots_block_height}</a>,
+          ${fmtDate(a.ots_block_time)}`
+      : { queued: 'Queued for submission', pending: 'Submitted, waiting for confirmation in Bitcoin (usually a few hours)', failed: 'Calendar unreachable, retrying automatically' }[a.ots_status];
   return html`
 ${a.hidden_at || a.owner_suspended_at
   ? html`<div class="flash flash-err">This artwork is hidden by moderators${a.hidden_reason ? html`: ${a.hidden_reason}` : ''}.
@@ -192,7 +197,7 @@ ${a.hidden_at || a.owner_suspended_at
       </dl>
       <div class="cert-actions">
         <a class="btn btn-small btn-ghost" href="/a/${a.id}/certificate.json">Signed certificate (JSON)</a>
-        ${a.ots_proof ? html`<a class="btn btn-small btn-ghost" href="/a/${a.id}/proof.ots">OpenTimestamps proof (.ots)</a>` : ''}
+        ${a.ots_proof ? html`<a class="btn btn-small btn-ghost" href="/a/${a.id}/proof.ots">${a.ots_status === 'confirmed' ? 'Bitcoin timestamp proof (.ots)' : 'Timestamp receipt (.ots, not yet confirmed)'}</a>` : ''}
       </div>
       <p class="small muted">Only the artist holds the original file. Anyone can confirm that a file is the registered original at
       <a href="/verify">${cfg.host}/verify</a>, without uploading it to a third party.</p>
