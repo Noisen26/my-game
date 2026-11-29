@@ -6,12 +6,17 @@ import { notFound } from './views/layout.js';
 import { now } from './db.js';
 import * as view from './views/admin.js';
 import { PLANS, syncPlan } from './plans.js';
+import { MAILBOXES } from './inbox.js';
 
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, preview, thumb, ah, websearch, offenders, usage, discovery }) {
+export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, preview, thumb, ah, websearch, offenders, usage, discovery, inbox }) {
   const r = express.Router();
   r.use(requireAdmin);
+  r.use((_req, _res, next) => {
+    view.setUnread(inbox ? inbox.unread() : 0);
+    next();
+  });
   const page = (req, res, title, body, status) => render(req, res, { title: `Admin · ${title}`, body }, status);
   const log = (req, action, target, note = '') =>
     db.run('INSERT INTO admin_log (admin_id, action, target, note, created_at) VALUES (?, ?, ?, ?, ?)', req.user.id, action, target, note, now());
@@ -230,6 +235,52 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
     log(req, o.active ? 'offender.pause' : 'offender.resume', o.label);
     res.redirect(303, '/admin/offenders');
   });
+
+  // ---------------------------------------------------------------- inbox
+  const domain = new URL(cfg.baseUrl).hostname;
+  r.get('/inbox', (req, res) => {
+    const box = MAILBOXES.includes(req.query.box) ? req.query.box : '';
+    const archived = req.query.view === 'archived';
+    const rows = db.all(
+      `SELECT * FROM inbox WHERE ${archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL'} ${box ? 'AND mailbox = ?' : ''} ORDER BY received_at DESC LIMIT 300`,
+      ...(box ? [box] : []),
+    );
+    page(req, res, 'Inbox', view.inboxList({ rows, box, view: archived ? 'archived' : '', mailboxes: MAILBOXES, domain, live: inbox.enabled, sending: mailer.configured }));
+  });
+  const loadMail = (req, res, next) => {
+    const m = db.one('SELECT * FROM inbox WHERE id = ?', Number(req.params.id));
+    if (!m) return page(req, res, 'Not found', notFound(), 404);
+    req.mail = m;
+    next();
+  };
+  r.get('/inbox/:id', loadMail, (req, res) => {
+    db.run('UPDATE inbox SET read_at = COALESCE(read_at, ?) WHERE id = ?', now(), req.mail.id);
+    view.setUnread(inbox.unread());
+    const replies = db.all('SELECT r.*, u.handle FROM inbox_replies r LEFT JOIN users u ON u.id = r.admin_id WHERE r.inbox_id = ? ORDER BY r.sent_at', req.mail.id);
+    page(req, res, req.mail.subject, view.inboxMessage({ csrf: req.csrf, m: req.mail, replies, attachments: JSON.parse(req.mail.attachments || '[]'), domain, sending: mailer.configured }));
+  });
+  r.get('/inbox/:id/raw', loadMail, ah(async (req, res) => {
+    res.set({ 'Content-Type': 'message/rfc822', 'Content-Disposition': `attachment; filename="message-${req.mail.id}.eml"` }).send(await inbox.raw(req.mail.id));
+  }));
+  r.post('/inbox/:id/reply', csrf, loadMail, ah(async (req, res) => {
+    const body = str(req.body.body, 20000);
+    if (!body) return res.redirect(303, `/admin/inbox/${req.mail.id}`);
+    try {
+      await inbox.reply(req.mail.id, req.user, body);
+      log(req, 'inbox.reply', `#${req.mail.id} to ${req.mail.reply_to || req.mail.from_addr}`);
+      res.redirect(303, `/admin/inbox/${req.mail.id}?msg=reply-sent`);
+    } catch (e) {
+      res.redirect(303, `/admin/inbox/${req.mail.id}?msg=reply-failed`);
+    }
+  }));
+  const mailAction = (action, apply, back) =>
+    r.post(`/inbox/:id/${action}`, csrf, loadMail, (req, res) => {
+      apply(req.mail.id);
+      res.redirect(303, back(req.mail.id));
+    });
+  mailAction('archive', (id) => db.run('UPDATE inbox SET archived_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?', now(), now(), id), () => '/admin/inbox');
+  mailAction('unarchive', (id) => db.run('UPDATE inbox SET archived_at = NULL WHERE id = ?', id), (id) => `/admin/inbox/${id}`);
+  mailAction('unread', (id) => db.run('UPDATE inbox SET read_at = NULL WHERE id = ?', id), () => '/admin/inbox');
 
   r.get('/log', (req, res) =>
     page(req, res, 'Audit log', view.log({ rows: db.all('SELECT l.*, u.handle admin_handle FROM admin_log l LEFT JOIN users u ON u.id = l.admin_id ORDER BY l.id DESC LIMIT 500') })),

@@ -24,7 +24,9 @@ export function loadConfig(overrides = {}) {
     // Header carrying the real visitor IP from a CDN, e.g. cf-connecting-ip behind Cloudflare.
     // Only set this when the origin accepts traffic from the CDN alone, otherwise it can be spoofed.
     clientIpHeader: (env.CLIENT_IP_HEADER || '').toLowerCase() || null,
-    adminEmail: env.ADMIN_EMAIL || null, // receives false-claim reports
+    adminEmail: env.ADMIN_EMAIL || null,
+    // Public key (base64 SPKI, Ed25519) of the Cloudflare mail Worker that delivers mail to the site's inbox
+    inboundMailPublicKey: env.INBOUND_MAIL_PUBLIC_KEY || null, // receives false-claim reports
     trustProxy: env.TRUST_PROXY ? (/^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY) : 'loopback',
     // Reverse image search: 'google' (Cloud Vision Web Detection) or 'tineye'
     searchProvider: (env.SEARCH_PROVIDER || (env.GOOGLE_VISION_API_KEY ? 'google' : env.TINEYE_API_KEY ? 'tineye' : '')).toLowerCase(),

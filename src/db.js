@@ -166,6 +166,33 @@ const MIGRATIONS = [
     created_at INTEGER NOT NULL
   );
   CREATE TABLE stripe_events (id TEXT PRIMARY KEY, type TEXT NOT NULL, received_at TEXT NOT NULL);`,
+  // 6: the site's own mailbox
+  `CREATE TABLE inbox (
+    id INTEGER PRIMARY KEY,
+    mailbox TEXT NOT NULL,
+    to_addr TEXT NOT NULL,
+    from_addr TEXT NOT NULL,
+    from_name TEXT NOT NULL DEFAULT '',
+    reply_to TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    message_id TEXT NOT NULL DEFAULT '',
+    in_reply_to TEXT NOT NULL DEFAULT '',
+    references_hdr TEXT NOT NULL DEFAULT '',
+    attachments TEXT NOT NULL DEFAULT '[]',
+    received_at TEXT NOT NULL,
+    read_at TEXT,
+    replied_at TEXT,
+    archived_at TEXT
+  );
+  CREATE INDEX inbox_list ON inbox(archived_at, received_at);
+  CREATE TABLE inbox_replies (
+    id INTEGER PRIMARY KEY,
+    inbox_id INTEGER NOT NULL REFERENCES inbox(id) ON DELETE CASCADE,
+    admin_id INTEGER,
+    body TEXT NOT NULL,
+    sent_at TEXT NOT NULL
+  );`,
 ];
 
 export function openDb(dataDir) {

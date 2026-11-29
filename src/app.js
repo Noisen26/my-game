@@ -30,6 +30,7 @@ import { createOffenders } from './offenders.js';
 import { createDiscovery } from './discovery.js';
 import { createBilling } from './billing.js';
 import { createEmailVerification } from './emailverify.js';
+import { createInbox } from './inbox.js';
 import { PLANS, planOf, syncPlan } from './plans.js';
 import * as billView from './views/billing.js';
 
@@ -55,6 +56,7 @@ export async function createApp(overrides = {}) {
   const discovery = createDiscovery({ db, cfg, artworks, monitor, mailer, etsy, ebay, log: quietLog });
   const billing = createBilling({ db, cfg, mailer, log: quietLog });
   const emailVerify = createEmailVerification({ db, cfg, mailer });
+  const inbox = createInbox({ db, cfg, mailer, log: quietLog });
   monitor.addJob(() => offenders.scanDue());
   monitor.addJob(() => discovery.checkTrending());
   monitor.addJob(() => discovery.marketplaceDue());
@@ -87,7 +89,7 @@ export async function createApp(overrides = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', cfg.trustProxy ?? 'loopback');
-  app.locals.ctx = { cfg, db, mailer, monitor, artworks, secrets, websearch, offenders, discovery, usage, billing, emailVerify };
+  app.locals.ctx = { cfg, db, mailer, monitor, artworks, secrets, websearch, offenders, discovery, usage, billing, emailVerify, inbox };
 
   // Real visitor IP behind a CDN (used for rate limits and view counting).
   if (cfg.clientIpHeader)
@@ -114,6 +116,8 @@ export async function createApp(overrides = {}) {
   app.get('/healthz', (_q, r) => r.json({ ok: true }));
   // Stripe webhooks: raw body for signature verification, no CSRF (authenticated by signature).
   app.post('/stripe/webhook', express.raw({ type: '*/*', limit: '1mb' }), ah((req, res) => billing.webhook(req, res)));
+  // Mail for @artguard.me, delivered and signed by the Cloudflare mail Worker.
+  app.post('/inbound-email', express.raw({ type: '*/*', limit: '30mb' }), ah((req, res) => inbox.handler(req, res)));
 
   app.use(blockAiBots);
   app.use('/static', express.static(join(ROOT, 'public'), { maxAge: cfg.production ? '7d' : 0 }));
@@ -596,7 +600,7 @@ export async function createApp(overrides = {}) {
   }));
 
   app.use('/dashboard', d);
-  app.use('/admin', createAdminRouter({ cfg, db, artworks, mailer, csrf, render, preview, thumb, ah, websearch, offenders, usage, discovery }));
+  app.use('/admin', createAdminRouter({ cfg, db, artworks, mailer, csrf, render, preview, thumb, ah, websearch, offenders, usage, discovery, inbox }));
 
   // ------------------------------------------------------------------ errors
   app.use((req, res) => render(req, res, { title: 'Not found', body: notFound() }, 404));

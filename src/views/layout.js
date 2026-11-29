@@ -9,6 +9,8 @@ const FLASH = {
   'email-change-sent': ['ok', 'We sent a confirmation link to your new address. Your e-mail changes when you open it.'],
   'billing-success': ['ok', 'Thank you! Your payment went through. Your new plan is active as soon as Stripe confirms it, usually within seconds.'],
   'billing-cancelled': ['err', 'Checkout was cancelled. Nothing was charged.'],
+  'reply-sent': ['ok', 'Reply sent.'],
+  'reply-failed': ['err', 'The reply could not be sent. Check the outgoing mail settings and try again.'],
   'plan-required': ['err', 'That is not included in your plan, or you have reached its limit. See Billing to upgrade.'],
   uploaded: ['ok', 'Artwork registered and protected.'],
   updated: ['ok', 'Changes saved.'],

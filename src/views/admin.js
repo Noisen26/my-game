@@ -2,13 +2,15 @@ import { html, fmtDate, fmtDay } from '../html.js';
 import { csrfField, pageHead } from './layout.js';
 import { PLANS } from '../plans.js';
 
-const tabs = (path) => {
+const tabs = (path, unread = 0) => {
   const t = (href, label) => html`<a href="${href}" class="${path === href ? 'active' : ''}">${label}</a>`;
   return html`<nav class="tabs">
-    ${t('/admin', 'Overview')}${t('/admin/disputes', 'Disputes')}${t('/admin/users', 'Users')}${t('/admin/offenders', 'Repeat sellers')}${t('/admin/log', 'Audit log')}
+    ${t('/admin', 'Overview')}${t('/admin/disputes', 'Disputes')}${t('/admin/users', 'Users')}${t('/admin/offenders', 'Repeat sellers')}${t('/admin/inbox', unread ? `Inbox (${unread})` : 'Inbox')}${t('/admin/log', 'Audit log')}
   </nav>`;
 };
-const shell = (path, body) => html`<p class="eyebrow">Admin</p>${tabs(path)}${body}`;
+let unreadCount = 0;
+export const setUnread = (n) => (unreadCount = n);
+const shell = (path, body) => html`<p class="eyebrow">Admin</p>${tabs(path, unreadCount)}${body}`;
 
 const disputeBadge = (d) =>
   d.status === 'open'
@@ -231,5 +233,59 @@ ${rows.length
         </tr>`,
       )}</tbody></table></div>`
   : html`<p class="empty">No repeat sellers yet.</p>`}`,
+  );
+}
+
+export function inboxList({ rows, box, view, mailboxes, domain, live, sending }) {
+  const f = (key, label, extra = '') => html`<a href="/admin/inbox?${key}${extra}" class="${(view === 'archived' ? 'archived' : box || 'all') === label.toLowerCase().split('@')[0] || (label === 'All' && !box && view !== 'archived') ? 'active' : ''}">${label}</a>`;
+  return shell(
+    '/admin/inbox',
+    html`${pageHead('Inbox', `Mail sent to the site's addresses at ${domain}.`)}
+${!live ? html`<div class="flash flash-err">Not receiving mail yet: INBOUND_MAIL_PUBLIC_KEY is not set on the server.</div>` : ''}
+${!sending ? html`<div class="flash flash-err">Replies cannot be sent yet: outgoing mail (SMTP_URL) is not configured.</div>` : ''}
+<nav class="filters">
+  ${f('', 'All')}
+  ${mailboxes.map((m) => f(`box=${m}`, `${m}@`))}
+  ${f('view=archived', 'Archived')}
+</nav>
+${rows.length
+  ? html`<div class="table-wrap"><table class="table inbox-table">
+      <thead><tr><th>From</th><th>Subject</th><th>To</th><th>Received</th></tr></thead>
+      <tbody>${rows.map(
+        (m) => html`<tr class="${m.read_at ? '' : 'unread'}">
+          <td><a href="/admin/inbox/${m.id}">${m.from_name || m.from_addr}</a>${m.from_name ? html`<div class="small muted">${m.from_addr}</div>` : ''}</td>
+          <td><a href="/admin/inbox/${m.id}">${m.subject}</a>${m.replied_at ? html` <span class="badge badge-ok">Replied</span>` : ''}
+            <div class="small muted trunc">${m.body.slice(0, 140)}</div></td>
+          <td class="small">${m.mailbox}@</td>
+          <td class="nowrap small">${fmtDate(m.received_at)}</td>
+        </tr>`,
+      )}</tbody></table></div>`
+  : html`<p class="empty">No messages.</p>`}`,
+  );
+}
+
+export function inboxMessage({ csrf, m, replies, attachments, domain, sending }) {
+  return shell(
+    '/admin/inbox',
+    html`${pageHead(m.subject, html`From <strong>${m.from_name || m.from_addr}</strong> &lt;${m.from_addr}&gt; to ${m.to_addr} · ${fmtDate(m.received_at)}`)}
+<div class="row-buttons">
+  <a class="btn btn-ghost btn-small" href="/admin/inbox">← Inbox</a>
+  <a class="btn btn-ghost btn-small" href="/admin/inbox/${m.id}/raw">Download original (.eml)</a>
+  <form method="post" action="/admin/inbox/${m.id}/${m.archived_at ? 'unarchive' : 'archive'}" class="inline">${csrfField(csrf)}<button class="btn btn-ghost btn-small">${m.archived_at ? 'Move to inbox' : 'Archive'}</button></form>
+  <form method="post" action="/admin/inbox/${m.id}/unread" class="inline">${csrfField(csrf)}<button class="btn btn-ghost btn-small">Mark unread</button></form>
+</div>
+<article class="card-form mail-body"><pre>${m.body || '(empty message)'}</pre></article>
+${attachments.length
+  ? html`<p class="small muted">Attachments (in the original .eml): ${attachments.map((a) => `${a.name} (${Math.max(1, Math.round(a.size / 1024))} KB)`).join(', ')}.
+      Open attachments only from senders you trust.</p>`
+  : ''}
+${replies.map((r) => html`<article class="card-form mail-reply"><p class="small muted">Reply sent ${fmtDate(r.sent_at)}${r.handle ? ` by @${r.handle}` : ''}</p><pre>${r.body}</pre></article>`)}
+<form method="post" action="/admin/inbox/${m.id}/reply" class="form card-form">
+  ${csrfField(csrf)}
+  <h3>Reply from ${m.mailbox}@${domain} to ${m.reply_to || m.from_addr}</h3>
+  <textarea name="body" rows="8" required maxlength="20000"></textarea>
+  <button class="btn" ${sending ? '' : 'disabled'}>Send reply</button>
+  ${sending ? '' : html`<p class="small muted">Outgoing mail is not configured yet.</p>`}
+</form>`,
   );
 }

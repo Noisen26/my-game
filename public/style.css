@@ -305,3 +305,10 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .verify-banner { background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--line); font-size: .92rem; }
 .verify-banner .wrap { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding-top: .6rem; padding-bottom: .6rem; }
 .verify-banner button.link { color: inherit; font-weight: 600; text-decoration: underline; }
+
+/* inbox */
+.inbox-table tr.unread td { font-weight: 600; }
+.inbox-table tr.unread td .small { font-weight: 400; }
+.mail-body pre, .mail-reply pre { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
+.mail-body { margin: 1rem 0; box-shadow: none; }
+.mail-reply { margin: 1rem 0; box-shadow: none; border-left: 4px solid var(--ok); }

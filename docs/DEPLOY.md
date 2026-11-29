@@ -54,6 +54,13 @@ Cloudflare handles the domain, DNS, HTTPS and protection. The app itself runs on
 4. Also add a **DMARC** record (`_dmarc.artguard.me`, e.g. `v=DMARC1; p=none; rua=mailto:admin@artguard.me`) so mail is not marked as spam.
 5. Make sure someone can receive mail at the `ADMIN_EMAIL` address (e.g. with your registrar's mail forwarding).
 
+## 3b. Mailbox (support@, hello@, admin@, legal@, privacy@artguard.me)
+
+Incoming mail is shown under **Admin → Inbox**, where admins can read and reply. It works like this:
+Cloudflare Email Routing hands each message to the Worker in `cloudflare/mail-worker.js`. The Worker signs it with an
+Ed25519 private key (Worker secret `SIGNING_KEY`, which never leaves Cloudflare) and POSTs it to `/inbound-email`.
+The site verifies it with the public key in `INBOUND_MAIL_PUBLIC_KEY`. Originals are kept as `.eml` files in `/data/mail`.
+
 ## 4. Environment variables
 
 ```
