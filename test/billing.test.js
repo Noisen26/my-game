@@ -114,8 +114,8 @@ describe('plan limits (Free)', () => {
   test('new accounts are on Free; pricing and billing pages show it', async () => {
     assert.equal(env.ctx.db.one(`SELECT plan FROM users WHERE handle = 'freebie'`).plan, 'free');
     const pricing = (await env.client().text('/pricing')).html;
-    for (const re of [/Free/, /Artist/, /Studio/, /\$8</, /\$19</]) assert.match(pricing, re);
-    assert.match((await env.client().text('/pricing?interval=yearly')).html, /\$80<[\s\S]*\$6\.67 \/ month, billed yearly/);
+    for (const re of [/Free/, /Artist/, /Studio/, /\$7\.99</, /\$19\.99</, /\$0</]) assert.match(pricing, re);
+    assert.match((await env.client().text('/pricing?interval=yearly')).html, /\$79\.90<[\s\S]*\$6\.66 \/ month, billed yearly[\s\S]*\$199\.90<[\s\S]*\$16\.66 \/ month/);
     const billing = (await c.text('/dashboard/billing')).html;
     assert.match(billing, /Your plan: Free/);
     assert.match(billing, /Coming soon/, 'no Stripe configured');
