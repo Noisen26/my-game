@@ -179,7 +179,7 @@ export async function createApp(overrides = {}) {
   app.get('/thumb/:id', ...serveImage('thumb', artworks.thumbPath));
 
   // ------------------------------------------------------------------ public pages
-  app.get('/', (req, res) => render(req, res, { title: '', body: pub.home({ cfg, recent: artworks.recentPublic(8), thumb, user: req.user }), wide: true }));
+  app.get('/', (req, res) => render(req, res, { title: '', body: pub.home({ cfg, recent: artworks.recentPublic(8), thumb, user: req.user, google: google.enabled }), wide: true }));
   app.get('/how-it-works', (req, res) => render(req, res, { title: 'How it works', body: pub.howItWorks({ cfg }) }));
   app.get('/bot', (req, res) => render(req, res, { title: 'ArtguardMonitor', body: pub.botPage({ cfg }) }));
   app.get('/terms', (req, res) => render(req, res, { title: 'Terms', body: pub.legalPage({ cfg, which: 'terms' }) }));

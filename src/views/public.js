@@ -1,5 +1,6 @@
 import { html, raw, fmtDate, fmtDay } from '../html.js';
 import { csrfField, pageHead, errorBlock } from './layout.js';
+import { PLANS } from '../plans.js';
 
 export const artCard = (a, src, extra = '') => html`
 <a class="card" href="/a/${a.id}">
@@ -22,7 +23,20 @@ const feature = (icon, title, text) => html`
   <p>${text}</p>
 </div>`;
 
-export function home({ cfg, recent, thumb, user }) {
+const step = (n, title, text) => html`
+<li class="step">
+  <span class="step-n" aria-hidden="true">${n}</span>
+  <h3>${title}</h3>
+  <p>${text}</p>
+</li>`;
+
+const faq = (q, a) => html`<details class="faq-item"><summary>${q}</summary><div>${a}</div></details>`;
+
+const money = (n) => (Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`);
+
+export function home({ cfg, recent, thumb, user, google = false }) {
+  const beta = PLANS[cfg.signupPlan];
+  const start = user ? '/dashboard/upload' : '/signup';
   return html`
 <section class="hero">
   <div class="hero-text">
@@ -32,8 +46,11 @@ export function home({ cfg, recent, thumb, user }) {
     ${cfg.siteName} gives you a portfolio they can't print from, proof that you made it first, and a monitor that finds the copies for you.</p>
     <div class="hero-cta">
       ${user ? html`<a class="btn btn-lg" href="/dashboard/upload">Register an artwork</a>` : html`<a class="btn btn-lg" href="/signup">Protect your work, free</a>`}
-      <a class="btn btn-lg btn-ghost" href="/how-it-works">How it works</a>
+      <a class="btn btn-lg btn-ghost" href="#how">How it works</a>
     </div>
+    ${user
+      ? ''
+      : html`<p class="hero-note">${beta ? `Free during the beta, with every ${beta.name} feature` : `Free plan: ${PLANS.free.artworks} artworks`} · No credit card${google ? ' · Sign up with Google' : ''}</p>`}
   </div>
   <figure class="hero-art">
     <div class="hero-pair">
@@ -49,26 +66,87 @@ export function home({ cfg, recent, thumb, user }) {
   </figure>
 </section>
 
+<section class="home-section" id="how">
+  <h2 class="section-title">Three steps, about five minutes</h2>
+  <ol class="steps">
+    ${step(1, 'Register the original', 'Upload the full-resolution file. It stays private. You get a signed certificate, and its fingerprint is timestamped in the Bitcoin blockchain within hours.')}
+    ${step(2, 'Share the protected page', 'Link to your ARTGUARD page instead of posting the file. Visitors see a watermarked preview that is too small to print, with links that expire.')}
+    ${step(3, 'Get told about copies', 'We check shops and marketplaces for your work and e-mail you when a copy turns up, with a takedown notice already filled in for you to send.')}
+  </ol>
+</section>
+
 <section class="features">
-  ${feature(icon('lock'), 'Never expose the original', 'Your full-resolution file is stored privately and never served. Visitors only ever see a downscaled, watermarked preview that is useless for printing.')}
-  ${feature(icon('block'), 'Blocks AI scrapers', 'Known AI crawlers are refused, every image URL expires within minutes, and a machine-readable legal reservation forbids text and data mining of your work.')}
-  ${feature(icon('cert'), 'Proof you made it first', 'Each registration gets a cryptographically signed certificate and a timestamp anchored in the Bitcoin blockchain through OpenTimestamps, independent of us.')}
-  ${feature(icon('search'), 'Finds the copies', 'Add shop and listing pages to your monitor. We re-scan them daily, recognise your work even when resized, recoloured or shown in a frame, and alert you.')}
-  ${feature(icon('flag'), 'One-click takedowns', 'Every match comes with a ready-to-send DMCA or EU Digital Services Act notice and a direct link to the right marketplace form.')}
-  ${feature(icon('fingerprint'), 'Anti claim-jacking', 'Nobody can register a work that is already registered by another artist, and anyone can report a false claim.')}
+  ${feature(icon('lock'), 'Never expose the original', 'Your full-resolution file is stored privately and never served. Visitors only see a downscaled, watermarked preview: fine on a screen, useless for a poster.')}
+  ${feature(icon('block'), 'Hard to scrape', 'Known AI crawlers are refused, image links expire within minutes, and a machine-readable reservation forbids text and data mining. A screenshot is always possible, which is why only the small preview is ever shown.')}
+  ${feature(icon('cert'), 'Proof you made it first', 'A cryptographically signed certificate and a timestamp anchored in the Bitcoin blockchain through OpenTimestamps. Anyone can check it, even without us.')}
+  ${feature(icon('search'), 'Finds the copies', 'We re-scan shop pages you add every day and search marketplaces and the web, recognising your work even when resized, recoloured or shown in a frame.')}
+  ${feature(icon('flag'), 'Takedown notices, written for you', 'Every match comes with a DMCA or EU Digital Services Act notice filled in with your evidence, and a link to the right report form. You review it and send it.')}
+  ${feature(icon('fingerprint'), 'Anti claim-jacking', 'Nobody can register a work already registered by another artist, and anyone can report a false claim for review.')}
+</section>
+
+<section class="home-section proof">
+  <div class="proof-text">
+    <h2>Evidence that stands up</h2>
+    <p>A takedown is only as strong as your proof. Every registration produces a public record that shows the work was in your
+    hands at a fixed point in time, signed by us and anchored in a public blockchain that nobody can rewrite.</p>
+    <p><a href="/verify">Check a certificate or file →</a></p>
+  </div>
+  <div class="proof-card" aria-label="Example of a registration record">
+    <p class="proof-tag">Example</p>
+    <h3>“Fjord at dusk”</h3>
+    <p class="muted small">by Mika Berg · gouache on paper, 2026</p>
+    <dl>
+      <dt>Registered</dt><dd>12 Nov 2026, 14:32 UTC</dd>
+      <dt>SHA-256</dt><dd class="mono">3f9a1c…e04b7d</dd>
+      <dt>Bitcoin</dt><dd><span class="badge badge-ok">Confirmed</span> block 977 425</dd>
+      <dt>Certificate</dt><dd><span class="badge badge-ok">Signature valid</span></dd>
+    </dl>
+  </div>
 </section>
 
 ${recent.length
-  ? html`<section>
+  ? html`<section class="home-section">
       <div class="section-head"><h2>Recently protected</h2><a href="/gallery">View gallery →</a></div>
       <div class="grid">${recent.map((a) => artCard(a, thumb(a.id)))}</div>
     </section>`
   : ''}
 
+<section class="home-section">
+  <h2 class="section-title">Plans</h2>
+  ${beta ? html`<p class="section-sub">During the beta, every new account gets the ${beta.name} plan free.</p>` : ''}
+  <div class="plan-teaser">
+    ${['free', 'artist', 'studio'].map((k) => {
+      const p = PLANS[k];
+      return html`<a class="plan-mini ${k === 'artist' ? 'is-featured' : ''}" href="/pricing">
+        <strong>${p.name}</strong>
+        <span class="plan-mini-price">${p.price.monthly ? html`${money(p.price.monthly)}<small>/month</small>` : html`$0<small>/forever</small>`}</span>
+        <span class="muted small">${p.artworks} artworks · ${p.watches} monitored pages${p.marketplaces ? ' · marketplace and web search' : ''}</span>
+      </a>`;
+    })}
+  </div>
+  <p class="center small"><a href="/pricing">Compare plans →</a></p>
+</section>
+
+<section class="home-section faq">
+  <h2 class="section-title">Questions</h2>
+  ${faq('Can ARTGUARD stop all theft?', html`<p>No service can. A determined thief can still photograph a screen. What we do is make your work much harder to take
+    in usable quality, find copies quickly, and give you the evidence and notices to get them removed. Marketplaces have to act on a valid
+    copyright notice, and most remove the listing quickly.</p>`)}
+  ${faq('What happens to my original files?', html`<p>They are stored privately and never published or served through any link, not even to you on a public page.
+    They are never sold, licensed or used to train AI. Delete an artwork or your account and the files are deleted with it.</p>`)}
+  ${faq('Do I need to know anything about Bitcoin?', html`<p>No. Only a fingerprint of your file is sent to free public timestamp servers, which anchor it in the Bitcoin blockchain.
+    You do not buy or hold any cryptocurrency. The result is a small proof file you can keep with your original.</p>`)}
+  ${faq('Do you remove the copies for me?', html`<p>We write the notice and link you to the right report form, but you send it, because a copyright notice has to come
+    from the rights holder. It usually takes a couple of minutes.</p>`)}
+  ${faq('Which shops can you check?', html`<p>Shop pages you add (Amazon, Shopify stores and most independent shops), new Etsy and eBay listings through their official
+    APIs, and the wider web through reverse image search. Some sites, like Etsy's own pages, block automated visitors; we never try to get
+    around that, and you can still check any image you find with <a href="/check">Find copies</a>.</p>`)}
+</section>
+
 <section class="cta-band">
   <h2>Your art deserves better than a stolen poster on a marketplace.</h2>
   <p>Start free. No credit card. Delete your account and every file at any time.</p>
-  <a class="btn btn-lg btn-light" href="${user ? '/dashboard/upload' : '/signup'}">Get started</a>
+  <a class="btn btn-lg btn-light" href="${start}">Get started</a>
 </section>`;
 }
 

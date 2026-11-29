@@ -116,10 +116,12 @@ ${body}
     </div>
     <nav class="footer-nav">
       <a href="/how-it-works">How it works</a>
+      <a href="/pricing">Pricing</a>
       <a href="/verify">Verify a certificate</a>
       <a href="/terms">Terms</a>
       <a href="/privacy">Privacy</a>
       <a href="/.well-known/signing-key.pem">Signing key</a>
+      <a href="mailto:support@${new URL(cfg.baseUrl).hostname}">Contact</a>
     </nav>
   </div>
 </footer>

@@ -322,3 +322,46 @@ fieldset.plain:disabled { opacity: .55; }
 .g-logo { flex: none; }
 .or { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; color: var(--muted, #777); font-size: .85rem; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .35; }
+
+/* home sections */
+.hero-note { margin: 1rem 0 0; font-size: .88rem; color: var(--muted); }
+.home-section { margin-top: 4.5rem; scroll-margin-top: 5rem; }
+.section-title { text-align: center; margin: 0 0 .5rem; }
+.section-sub { text-align: center; color: var(--muted); margin: 0 0 1.5rem; }
+.section-title + .steps, .section-title + .plan-teaser, .section-title + .faq-item { margin-top: 1.75rem; }
+.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem; counter-reset: none; }
+.step h3 { margin: .9rem 0 .4rem; }
+.step p { margin: 0; color: var(--muted); }
+.step-n { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; }
+.home-section + .features, #how + .features { margin-top: 3rem; }
+.proof { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3rem; align-items: center; }
+.proof-text h2 { margin-top: 0; }
+.proof-text p { color: var(--muted); }
+.proof-card { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.6rem; box-shadow: 0 12px 30px rgba(60, 30, 10, .08); }
+.proof-card h3 { margin: 0; font-family: var(--serif); font-size: 1.3rem; }
+.proof-card p.small { margin: .25rem 0 1rem; }
+.proof-tag { position: absolute; top: 1rem; right: 1rem; margin: 0; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.proof-card dl { display: grid; grid-template-columns: auto 1fr; gap: .55rem 1.2rem; margin: 0; font-size: .92rem; }
+.proof-card dt { color: var(--muted); }
+.proof-card dd { margin: 0; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .88em; }
+.plan-teaser { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; max-width: 860px; margin: 1.5rem auto 1rem; }
+.plan-mini { display: flex; flex-direction: column; gap: .35rem; padding: 1.3rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--fg); text-decoration: none; }
+.plan-mini:hover { border-color: var(--accent); }
+.plan-mini.is-featured { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.plan-mini-price { font-size: 1.5rem; font-weight: 700; }
+.plan-mini-price small { font-size: .85rem; font-weight: 400; color: var(--muted); }
+.center { text-align: center; }
+.faq { max-width: 760px; margin-left: auto; margin-right: auto; }
+.faq-item { border-bottom: 1px solid var(--line); padding: .2rem 0; }
+.faq-item summary { cursor: pointer; list-style: none; padding: .9rem 2rem .9rem 0; font-weight: 600; position: relative; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::after { content: "+"; position: absolute; right: .25rem; top: .75rem; font-size: 1.3rem; color: var(--accent); }
+.faq-item[open] summary::after { content: "–"; }
+.faq-item div p { margin: 0 0 1rem; color: var(--muted); }
+@media (max-width: 760px) {
+  .hero-art { order: 0; }
+  .steps, .plan-teaser, .proof { grid-template-columns: 1fr; }
+  .steps { gap: 1.5rem; }
+  .home-section { margin-top: 3.5rem; }
+}
