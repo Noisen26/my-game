@@ -86,7 +86,9 @@ ${errorBlock(error)}
 <div class="two-col">
   <section class="card-form">
     <h2>Your plan: ${p.name}</h2>
-    ${user.comp_plan && PLANS[user.comp_plan] && (!sub || user.comp_plan === user.plan) ? html`<p class="small">${PLANS[user.comp_plan].name} is included for free during the beta. Thank you for helping us test!</p>` : ''}
+    ${user.comp_plan && PLANS[user.comp_plan] && (!sub || user.comp_plan === user.plan)
+      ? html`<p class="small">${user.comp_source === 'beta' ? html`${PLANS[user.comp_plan].name} is included for free during the beta. Thank you for helping us test!` : html`${PLANS[user.comp_plan].name} has been granted to your account by ${cfg.siteName}.`}</p>`
+      : ''}
     ${statusLine}
     ${p.key === 'free' && !sub ? html`<p class="small muted">Your works are registered and protected. Upgrade for weekly web searches, new Etsy and eBay listings and close watch.</p>` : ''}
     ${user.stripe_customer_id && billing.enabled

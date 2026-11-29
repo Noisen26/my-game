@@ -54,6 +54,20 @@ export async function createApp(overrides = {}) {
   const offenders = createOffenders({ db, cfg, monitor, etsy, ebay, log: quietLog });
   const discovery = createDiscovery({ db, cfg, artworks, monitor, mailer, etsy, ebay, log: quietLog });
   const billing = createBilling({ db, cfg, mailer, log: quietLog });
+  // The beta ends when BETA_PLAN is removed: plans granted only because of it are withdrawn.
+  if (!cfg.signupPlan) {
+    for (const u of db.all(`SELECT id, email, display_name, email_verified_at FROM users WHERE comp_source = 'beta' AND comp_plan IS NOT NULL`)) {
+      db.run('UPDATE users SET comp_plan = NULL, comp_source = NULL WHERE id = ?', u.id);
+      const plan = syncPlan(db, u.id);
+      if (u.email_verified_at)
+        mailer.send({
+          to: u.email,
+          subject: `${cfg.siteName}: the beta has ended. Thank you!`,
+          text: `Hi ${u.display_name},\n\nThank you for testing ${cfg.siteName}. The beta has ended, and your account is now on the ${PLANS[plan].name} plan. ` +
+            `Your registered works stay protected and their certificates stay valid.\n\nPlans: ${cfg.baseUrl}/pricing\n\n- ${cfg.siteName}`,
+        });
+    }
+  }
   const emailVerify = createEmailVerification({ db, cfg, mailer });
   const inbox = createInbox({ db, cfg, mailer, log: quietLog });
   monitor.addJob(() => artworks.backfillSignatures());
@@ -260,8 +274,8 @@ export async function createApp(overrides = {}) {
     if (db.one('SELECT 1 FROM users WHERE email = ?', values.email)) return fail('An account with that e-mail already exists. Try signing in.');
     const comp = PLANS[cfg.signupPlan] ? cfg.signupPlan : null;
     const r = db.run(
-      'INSERT INTO users (email, password_hash, handle, display_name, created_at, comp_plan) VALUES (?, ?, ?, ?, ?, ?)',
-      values.email, await hashPassword(password), values.handle, values.display_name, now(), comp,
+      'INSERT INTO users (email, password_hash, handle, display_name, created_at, comp_plan, comp_source) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      values.email, await hashPassword(password), values.handle, values.display_name, now(), comp, comp ? 'beta' : null,
     );
     const userId = Number(r.lastInsertRowid);
     syncPlan(db, userId);
@@ -546,6 +560,13 @@ export async function createApp(overrides = {}) {
     db.run('UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(pw), req.user.id);
     sessions.logoutEverywhere(req.user.id);
     sessions.login(res, req.user.id);
+    if (req.user.email_verified_at)
+      await mailer.send({
+        to: req.user.email,
+        subject: `${cfg.siteName}: your password was changed`,
+        text: `Hi ${req.user.display_name},\n\nThe password of your ${cfg.siteName} account was just changed and other sessions were signed out. ` +
+          `If you did not do this, reset your password at ${cfg.baseUrl}/forgot and write to support@${new URL(cfg.baseUrl).hostname}.\n\n- ${cfg.siteName}`,
+      });
     res.redirect(303, '/dashboard/settings?msg=password-changed');
   }));
   d.post('/settings/delete', authLimit, csrf, ah(async (req, res) => {
@@ -556,7 +577,12 @@ export async function createApp(overrides = {}) {
       return settingsFail(req, res, `Your subscription could not be cancelled, so your account was not deleted. Try again or contact support. (${e.message})`);
     }
     for (const a of artworks.byUser(req.user.id)) await artworks.remove(a.id);
-    db.run('DELETE FROM users WHERE id = ?', req.user.id);
+    db.tx(() => {
+      db.run('DELETE FROM disputes WHERE email = ?', req.user.email); // reports this person filed
+      db.run('DELETE FROM users WHERE id = ?', req.user.id); // sessions, tokens, matches, watches cascade
+    });
+    // secure_delete overwrites the freed pages; truncating the WAL removes the old copies there too.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     sessions.logout(req, res);
     res.redirect(303, '/?msg=deleted');
   }));

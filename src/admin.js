@@ -177,7 +177,7 @@ export function createAdminRouter({ cfg, db, artworks, mailer, csrf, render, pre
 
   r.post('/users/:id/plan', csrf, loadUser, (req, res) => {
     const plan = Object.hasOwn(PLANS, req.body.plan) && req.body.plan !== 'free' ? req.body.plan : null;
-    db.run('UPDATE users SET comp_plan = ? WHERE id = ?', plan, req.target.id);
+    db.run('UPDATE users SET comp_plan = ?, comp_source = ? WHERE id = ?', plan, plan ? 'admin' : null, req.target.id);
     const effective = syncPlan(db, req.target.id);
     log(req, 'user.plan', `@${req.target.handle}`, `granted: ${plan ?? 'none'}, effective: ${effective}`);
     res.redirect(303, `/admin/users/${req.target.id}?msg=updated`);

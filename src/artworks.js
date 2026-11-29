@@ -52,9 +52,9 @@ export function createArtworks({ db, cfg, secrets }) {
     publicByUser: (userId) =>
       db.all(`SELECT * FROM artworks WHERE user_id = ? AND visibility = 'public' AND hidden_at IS NULL ORDER BY created_at DESC`, userId),
     recentPublic: (limit = 24, offset = 0) =>
-      db.all(`${SELECT} WHERE a.visibility = 'public' AND ${VISIBLE} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, limit, offset),
+      db.all(`${SELECT} WHERE a.visibility = 'public' AND ${VISIBLE} AND u.email_verified_at IS NOT NULL ORDER BY a.created_at DESC LIMIT ? OFFSET ?`, limit, offset),
     countPublic: () =>
-      db.one(`SELECT COUNT(*) n FROM artworks a JOIN users u ON u.id = a.user_id WHERE a.visibility = 'public' AND ${VISIBLE}`).n,
+      db.one(`SELECT COUNT(*) n FROM artworks a JOIN users u ON u.id = a.user_id WHERE a.visibility = 'public' AND ${VISIBLE} AND u.email_verified_at IS NOT NULL`).n,
     /** Visible registrations of an exact file. */
     bySha: (sha) => db.all(`${SELECT} WHERE a.sha256 = ? AND ${VISIBLE} ORDER BY a.created_at`, sha),
 

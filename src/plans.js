@@ -63,6 +63,9 @@ export function syncPlan(db, userId) {
   if (PLANS[u.sub_plan] && ACTIVE.has(u.sub_status)) candidates.push(u.sub_plan);
   const plan = candidates.sort((a, b) => PLANS[b].rank - PLANS[a].rank)[0];
   db.run('UPDATE users SET plan = ? WHERE id = ?', plan, userId);
+  // After a downgrade, keep only as many works on close watch as the plan allows (the most recent ones).
+  const hot = db.all(`SELECT id FROM artworks WHERE user_id = ? AND hot_until > ? ORDER BY hot_until DESC`, userId, new Date().toISOString());
+  for (const a of hot.slice(PLANS[plan].hot)) db.run(`UPDATE artworks SET hot_until = NULL, hot_reason = '' WHERE id = ?`, a.id);
   return plan;
 }
 

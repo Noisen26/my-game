@@ -221,7 +221,7 @@ export function createWebSearch({ db, cfg, artworks, monitor, provider = createP
     const due = db.all(
       `SELECT a.id FROM artworks a JOIN users u ON u.id = a.user_id
        WHERE a.web_search = 1 AND a.hidden_at IS NULL AND u.suspended_at IS NULL
-         AND (a.last_searched_at IS NULL OR a.last_searched_at < CASE WHEN a.hot_until > ? THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ${planSql('webSearchDays')} || ' days') END)
+         AND (a.last_searched_at IS NULL OR a.last_searched_at < CASE WHEN a.hot_until > ? AND ${planSql('hot')} > 0 THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ${planSql('webSearchDays')} || ' days') END)
        ORDER BY (a.hot_until > ?) DESC, a.last_searched_at IS NOT NULL, a.last_searched_at LIMIT ?`,
       now(),
       hotCutoff,

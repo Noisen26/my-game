@@ -67,7 +67,7 @@ export function loadConfig(overrides = {}) {
     previewMaxPx: 1000,
     maxUploadBytes: 40 * 1024 * 1024,
     maxArtworksPerUser: Number(env.MAX_ARTWORKS_PER_USER) || 500,
-    maxWatchesPerUser: Number(env.MAX_WATCHES_PER_USER) || 50,
+    maxWatchesPerUser: Number(env.MAX_WATCHES_PER_USER) || 1000, // hard safety cap; plans set the real limits
     rescanHours: Number(env.RESCAN_HOURS) || 24,
     ...overrides,
   };

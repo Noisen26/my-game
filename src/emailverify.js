@@ -27,10 +27,18 @@ export function createEmailVerification({ db, cfg, mailer }) {
     if (!row) return { error: 'This link is invalid or has expired. Sign in and request a new one.' };
     const taken = db.one('SELECT id FROM users WHERE email = ? AND id != ?', row.email, row.user_id);
     if (taken) return { error: 'That e-mail address is already used by another account.' };
+    const before = db.one('SELECT email, display_name FROM users WHERE id = ?', row.user_id);
     db.tx(() => {
       db.run('UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?', row.email, now(), row.user_id);
       db.run('DELETE FROM email_tokens WHERE user_id = ?', row.user_id);
     });
+    if (before && before.email.toLowerCase() !== row.email.toLowerCase())
+      mailer.send({
+        to: before.email,
+        subject: `${cfg.siteName}: your e-mail address was changed`,
+        text: `Hi ${before.display_name},\n\nThe e-mail address of your ${cfg.siteName} account was changed to ${row.email}. ` +
+          `If you did not do this, reply to this e-mail or write to support@${new URL(cfg.baseUrl).hostname} straight away.\n\n- ${cfg.siteName}`,
+      });
     return { userId: row.user_id };
   }
 
