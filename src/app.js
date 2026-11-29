@@ -89,6 +89,12 @@ export async function createApp(overrides = {}) {
   app.set('trust proxy', cfg.trustProxy ?? 'loopback');
   app.locals.ctx = { cfg, db, mailer, monitor, artworks, secrets, websearch, offenders, discovery, usage, billing, emailVerify };
 
+  // One canonical address: www.artguard.me -> artguard.me
+  app.use((req, res, next) => {
+    const host = (req.get('host') || '').toLowerCase();
+    if (host === `www.${cfg.host}`) return res.redirect(301, `${cfg.baseUrl}${req.originalUrl}`);
+    next();
+  });
   app.use(securityHeaders(cfg));
   app.use(optOutHeaders);
 

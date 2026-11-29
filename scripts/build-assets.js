@@ -62,7 +62,7 @@ const original = await sharp(Buffer.from(artwork)).jpeg({ quality: 88, mozjpeg: 
 await sharp(original).resize(800).jpeg({ quality: 82, mozjpeg: true }).toFile(join(out, 'hero-original.jpg'));
 
 // The real pipeline, exactly as for an uploaded artwork.
-const preview = await makePreview(original, { artist: 'Your name', title: 'Evening over the fjord', url: 'artguard · /a/7Kq2xV', maxPx: 1000 });
+const preview = await makePreview(original, { artist: 'Your name', title: 'Evening over the fjord', url: 'artguard.me/a/7Kq2xV', maxPx: 1000 });
 await sharp(preview).resize(640).jpeg({ quality: 80, mozjpeg: true }).toFile(join(out, 'hero-preview.jpg'));
 
 // Social sharing image
@@ -76,6 +76,7 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
   <text x="72" y="358" font-family="DejaVu Serif, Georgia, serif" font-weight="bold" font-size="76" fill="#1f1b17">Keep it yours.</text>
   <text x="72" y="436" font-family="DejaVu Sans, Inter, sans-serif" font-size="27" fill="#6d655c">Watermarked portfolio · proof of authorship</text>
   <text x="72" y="476" font-family="DejaVu Sans, Inter, sans-serif" font-size="27" fill="#6d655c">· finds copies on marketplaces for you</text>
+  <text x="72" y="560" font-family="DejaVu Sans, Inter, sans-serif" font-weight="bold" font-size="28" fill="#9a3d14">artguard.me</text>
 </svg>`;
 const ogPreview = await sharp(preview).resize(330, 412, { fit: 'cover' }).toBuffer();
 const frame = await sharp({ create: { width: 362, height: 444, channels: 3, background: '#ffffff' } })

@@ -41,6 +41,17 @@ describe('public site', () => {
     assert.deepEqual(await (await env.client().get('/.well-known/tdmrep.json')).json(), [{ location: '/', 'tdm-reservation': 1 }]);
   });
 
+  test('www redirects to the canonical domain', async () => {
+    const { request } = await import('node:http');
+    const u = new URL(env.base);
+    const res = await new Promise((resolve, reject) =>
+      request({ host: u.hostname, port: u.port, path: '/pricing?interval=yearly', headers: { host: 'www.localhost:3999', 'user-agent': 'Mozilla/5.0' } }, resolve).on('error', reject).end(),
+    );
+    res.resume();
+    assert.equal(res.statusCode, 301);
+    assert.equal(res.headers.location, 'http://localhost:3999/pricing?interval=yearly');
+  });
+
   test('AI crawlers are refused', async () => {
     for (const ua of ['Mozilla/5.0 (compatible; GPTBot/1.2)', 'CCBot/2.0', 'Bytespider', 'img2dataset/1.0'])
       assert.equal((await env.client(ua).get('/gallery')).status, 403, ua);

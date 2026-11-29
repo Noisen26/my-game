@@ -44,6 +44,8 @@ npm run dev        # restart on file changes
 npm test           # 87 unit and integration tests
 ```
 
+For production at artguard.me, follow [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
 Configuration is done with environment variables. See [`.env.example`](.env.example). For production:
 
 ```bash
