@@ -255,6 +255,9 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
   route('GET', /^\/api\/hero$/, true, ({ user }) => game.heroView(user));
   route('POST', /^\/api\/hero\/skill$/, true, ({ user, body }) => game.heroSkill(user, body.skill));
   route('POST', /^\/api\/hero\/revive$/, true, ({ user }) => game.reviveHero(user));
+  route('POST', /^\/api\/hero\/adventure$/, true, ({ user, body }) => game.startAdventure(user, body.adventure));
+  route('POST', /^\/api\/hero\/equip$/, true, ({ user, body }) => game.equipItem(user, body.item, body.on !== false));
+  route('POST', /^\/api\/hero\/drop$/, true, ({ user, body }) => game.dropItem(user, body.item));
   route('GET', /^\/api\/reports$/, true, ({ user }) => ({ reports: game.reports(user) }));
   route('GET', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => game.readReport(user, vid(p)));
   route('DELETE', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => (game.deleteReport(user, vid(p)), { ok: true }));

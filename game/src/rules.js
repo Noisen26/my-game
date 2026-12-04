@@ -191,6 +191,33 @@ export const HERO = {
   looterPerPoint: 0.05,
 };
 
+// Adventures: short journeys for the champion alone. Risk of falling, before Styrka lowers it.
+export const ADVENTURE = {
+  max: 3, // open adventures at a time
+  everyHours: 6, // a new one appears this often (before game speed)
+  lastsHours: 48,
+  minDistance: 3,
+  maxDistance: 9,
+  levels: {
+    1: { name: 'Lätt', risk: 0.05, xp: 40 },
+    2: { name: 'Medel', risk: 0.15, xp: 100 },
+    3: { name: 'Svår', risk: 0.3, xp: 220 },
+  },
+  riskPerStrength: 0.01,
+  itemChance: { 1: 0.15, 2: 0.3, 3: 0.5 },
+};
+
+export const ADVENTURE_SITES = ['Ett övergivet gravfält', 'En trollskog', 'Ett vrak vid stranden', 'En jättegryta', 'En draugs hög', 'Ett rövarnäste', 'En glömd offerlund', 'En grotta i berget'];
+
+// Equipment: one item per slot, three tiers each.
+export const ITEM_SLOTS = {
+  weapon: { name: 'Vapen', tiers: ['Järnyxa', 'Härdat svärd', 'Runsmitt svärd'], per: 30, effect: (n) => `+${n} anfall för kämpen` },
+  armor: { name: 'Brynja', tiers: ['Läderbrynja', 'Ringbrynja', 'Runbrynja'], per: 30, effect: (n) => `+${n} försvar för kämpen` },
+  banner: { name: 'Fana', tiers: ['Klanfana', 'Korpfana', 'Runfana'], per: 2, effect: (n) => `+${n} % anfall för hären` },
+  amulet: { name: 'Amulett', tiers: ['Benamulett', 'Silveramulett', 'Runamulett'], per: 10, effect: (n) => `+${n} % erfarenhet` },
+};
+export const itemValue = (slot, tier) => ITEM_SLOTS[slot].per * tier;
+
 /** Experience needed to reach `level` (level 0 needs none). */
 export const heroXpFor = (level) => 100 * level * (level + 1) / 2;
 

@@ -155,6 +155,8 @@ export function openDb(file) {
   addColumn('movements', 'target_owner', 'INTEGER');
   // Fractional troop regrowth of camps, carried over between settles.
   addColumn('villages', 'camp_regen', "TEXT NOT NULL DEFAULT '{}'");
+  // Extra facts about a movement (an adventure's difficulty).
+  addColumn('movements', 'info', "TEXT NOT NULL DEFAULT '{}'");
   // Runstenar and the glory they earn.
   addColumn('villages', 'is_stone', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('villages', 'stone_big', 'INTEGER NOT NULL DEFAULT 0');
@@ -196,6 +198,23 @@ export function openDb(file) {
              created_at INTEGER NOT NULL
            );
            CREATE INDEX IF NOT EXISTS forum_posts_thread ON forum_posts(thread_id, created_at);
+           CREATE TABLE IF NOT EXISTS hero_adventures (
+             id INTEGER PRIMARY KEY,
+             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             name TEXT NOT NULL,
+             x INTEGER NOT NULL,
+             y INTEGER NOT NULL,
+             difficulty INTEGER NOT NULL,
+             expires_at INTEGER NOT NULL
+           );
+           CREATE TABLE IF NOT EXISTS hero_items (
+             id INTEGER PRIMARY KEY,
+             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+             slot TEXT NOT NULL,
+             tier INTEGER NOT NULL,
+             equipped INTEGER NOT NULL DEFAULT 0,
+             found_at INTEGER NOT NULL
+           );
            -- Winners of earlier seasons.
            CREATE TABLE IF NOT EXISTS hall_of_fame (
              season INTEGER PRIMARY KEY,
@@ -204,6 +223,7 @@ export function openDb(file) {
              winner TEXT NOT NULL,
              standings TEXT NOT NULL DEFAULT '[]'
            );`);
+  addColumn('heroes', 'next_adventure_at', 'INTEGER NOT NULL DEFAULT 0');
   db.exec(`CREATE INDEX IF NOT EXISTS movements_home ON movements(home_id, kind);
            CREATE INDEX IF NOT EXISTS alliance_invites_user ON alliance_invites(user_id);
            CREATE INDEX IF NOT EXISTS users_alliance ON users(alliance_id);`);

@@ -269,3 +269,14 @@ progress { width: 140px; height: 10px; accent-color: var(--gold-2); vertical-ali
 .tile.war { box-shadow: inset 0 0 0 3px var(--red); outline: 2px dashed var(--red); outline-offset: -2px; }
 button.danger { border-color: var(--red); color: #ffb4a3; }
 .post { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 8px; }
+
+/* Champion: adventures and equipment */
+.champion h3 { margin: 1.2rem 0 .5rem; font-size: 1.05rem; }
+.level { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .8rem; font-weight: 600; }
+.level.lvl1 { background: #2f4a2f; color: #cfe8c8; }
+.level.lvl2 { background: #5a4a1f; color: #f2dfa6; }
+.level.lvl3 { background: #5a2323; color: #f4c2c2; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem; margin-bottom: .6rem; }
+.slot { display: flex; gap: .5rem; align-items: center; padding: .5rem; border: 1px dashed rgba(255,255,255,.18); border-radius: 8px; }
+.slot.filled { border-style: solid; border-color: rgba(214,170,90,.55); background: rgba(214,170,90,.08); }
+.slot-icon { font-size: 1.4rem; width: 1.8rem; text-align: center; }

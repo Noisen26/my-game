@@ -42,8 +42,9 @@ const BUILDING_ICON = {
 const UNIT_ICON = { spear: '🔱', axe: '🪓', archer: '🏹', scout: '👁️', rider: '🐎', berserker: '🐻', settler: '🧺', hero: '🗡️', jarl: '👑' };
 const KIND_NAME = {
   attack: 'Anfall', raid: 'Plundring', scout: 'Spaning', reinforce: 'Förstärkning',
-  return: 'Hemfärd', trade: 'Köpmän', trade_return: 'Köpmän på väg hem', settle: 'Nybyggare',
+  return: 'Hemfärd', trade: 'Köpmän', trade_return: 'Köpmän på väg hem', settle: 'Nybyggare', adventure: 'Äventyr',
 };
+const SLOT_ICON = { weapon: '⚔️', armor: '🥋', banner: '🚩', amulet: '🧿' };
 
 // --- Small helpers ------------------------------------------------------------------------------
 
@@ -810,6 +811,14 @@ function renderReport(r) {
       ? h('p', {}, `Din kämpe (nivå ${b.level}) föll vid ${placeName(b.where)}. Väck den igen i huvudgården under fliken Trupper.`)
       : h('p', {}, `Din kämpe är nu på nivå ${b.level} och har ${b.gained} ${b.gained === 1 ? 'ny poäng' : 'nya poäng'} att fördela. `,
         h('button', { class: 'link', onclick: () => switchTab('troops') }, 'Till kämpen')));
+  } else if (r.kind === 'adventure') {
+    if (b.fell) parts.push(h('p', { class: 'loss' }, `Kämpen föll under äventyret vid ${placeName(b.place)}.`));
+    else {
+      const got = S.rules.resources.filter(({ key }) => b.loot?.[key] > 0).map(({ key }) => [RES_ICON[key], ' ', fmtNum(b.loot[key]), ' ']);
+      parts.push(h('p', {}, `Kämpen klarade äventyret vid ${placeName(b.place)} (${b.level}) och fick ${fmtNum(b.xp)} erfarenhet.`),
+        got.length ? h('p', {}, 'Byte på väg hem: ', got) : null,
+        b.item ? h('p', { class: 'win' }, `Hittade ${b.item.name} (${b.item.effect}). `, h('button', { class: 'link', onclick: () => switchTab('troops') }, 'Till utrustningen')) : null);
+    }
   } else if (r.kind === 'glory') {
     if (b.newSeason) {
       parts.push(h('p', {}, `Säsong ${b.newSeason} har börjat i en ny värld. Du har fått en ny huvudgård och en ny kämpe. Konto, fölag och meddelanden finns kvar.`),
@@ -1047,7 +1056,49 @@ function renderHero() {
     status,
     k.free > 0 ? h('p', { class: 'win' }, `${k.free} ${k.free === 1 ? 'poäng' : 'poäng'} att fördela.`) : null,
     h('div', { class: 'skills' }, skills),
+    renderAdventures(k),
+    renderItems(k),
     h('p', { class: 'muted small' }, 'Kämpen får erfarenhet av fiender som faller i strider den deltar i, och en ny poäng per nivå. Den äter ingenting. Faller den, kan den väckas igen i huvudgården.'));
+}
+
+function renderAdventures(k) {
+  const canGo = k.alive && k.atHome && !k.reviving;
+  const go = (a) => async () => {
+    if (await act('POST', '/api/hero/adventure', { adventure: a.id }, `Kämpen ger sig av mot ${a.name}.`)) { await loadHero(); renderGame(); }
+  };
+  return h('div', { class: 'adventures' },
+    h('h3', {}, '🧭 Äventyr'),
+    k.adventures.length
+      ? h('table', { class: 'list' }, h('tbody', {}, k.adventures.map((a) => h('tr', {},
+        h('td', {}, h('strong', {}, a.name), h('div', { class: 'muted small' }, `(${a.x}|${a.y}) · ${a.distance} rutor · försvinner om `, countdown(a.expiresAt))),
+        h('td', {}, h('span', { class: `level lvl${a.difficulty}` }, a.level), h('div', { class: a.risk >= 0.2 ? 'small loss' : 'muted small' }, `risk ${Math.round(a.risk * 100)} %`)),
+        h('td', { class: 'right' }, h('button', { class: 'primary', disabled: !canGo, onclick: go(a) }, 'Ge dig av'))))))
+      : h('p', { class: 'muted' }, 'Inga äventyr just nu. Nya dyker upp med jämna mellanrum.'),
+    canGo || !k.adventures.length ? null : h('p', { class: 'muted small' }, 'Kämpen måste vara hemma i huvudgården för att ge sig av.'),
+    h('p', { class: 'muted small' }, 'Kämpen färdas ensam. Svårare äventyr ger mer erfarenhet, byte och chans till föremål, men kämpen kan falla. Styrka sänker risken.'));
+}
+
+function renderItems(k) {
+  const equip = (i, on) => async () => { if (await act('POST', '/api/hero/equip', { item: i.id, on })) { await loadHero(); renderGame(); } };
+  const drop = (i) => async () => {
+    if (!confirm(`Kasta ${i.name}?`)) return;
+    if (await act('POST', '/api/hero/drop', { item: i.id }, `${i.name} kastades.`)) { await loadHero(); renderGame(); }
+  };
+  const worn = Object.entries(k.slots).map(([slot, name]) => {
+    const i = k.items.find((x) => x.slot === slot && x.equipped);
+    return h('div', { class: `slot${i ? ' filled' : ''}` }, h('div', { class: 'slot-icon' }, SLOT_ICON[slot]),
+      h('div', {}, h('div', { class: 'muted small' }, name), i ? [h('strong', {}, i.name), h('div', { class: 'small' }, i.effect)] : h('span', { class: 'muted' }, 'tom')));
+  });
+  return h('div', { class: 'items' },
+    h('h3', {}, '🎒 Utrustning'),
+    h('div', { class: 'slots' }, worn),
+    k.items.length
+      ? h('table', { class: 'list' }, h('tbody', {}, k.items.map((i) => h('tr', {},
+        h('td', {}, SLOT_ICON[i.slot], ' ', h('strong', {}, i.name), ' ', '★'.repeat(i.tier), h('div', { class: 'muted small' }, i.effect)),
+        h('td', { class: 'right' },
+          i.equipped ? h('button', { onclick: equip(i, false) }, 'Ta av') : h('button', { class: 'primary', onclick: equip(i, true) }, 'Bär'),
+          ' ', h('button', { class: 'danger', onclick: drop(i) }, 'Kasta'))))))
+      : h('p', { class: 'muted' }, 'Inga föremål ännu. De hittas på äventyr.'));
 }
 
 // --- Overview -----------------------------------------------------------------------------------

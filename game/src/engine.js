@@ -11,7 +11,7 @@ import {
   carryCapacity, upkeep, battle, wallBonus, applyLosses, plunder, terrainAt, campLevelAt, BUILDING_ORDER, UNIT_ORDER,
   SETTLERS_NEEDED, LOYALTY_PER_JARL, LOYALTY_REGEN, LOYALTY_AFTER_CONQUEST, expansionSlots, ALLIANCE_MAX_MEMBERS,
   has, genitive, cleanPlayerText, LATIN_NAME, STONE, stoneSites, HERO, heroXpFor, heroLevel, heroRevival,
-  nearWater, seaFactor, HARBOR_SPEED_PER_LEVEL,
+  nearWater, seaFactor, HARBOR_SPEED_PER_LEVEL, ADVENTURE, ADVENTURE_SITES, ITEM_SLOTS, itemValue,
 } from './rules.js';
 
 export class GameError extends Error {
@@ -35,7 +35,7 @@ const sumUnits = (a, b) => {
   return out;
 };
 
-export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, stoneDays = 14, gloryGoal = 1000, resetDays = 3, clock = () => Date.now() }) {
+export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, stoneDays = 14, gloryGoal = 1000, resetDays = 3, clock = () => Date.now(), random = Math.random }) {
   const q = (sql) => db.prepare(sql);
   const parse = (s) => JSON.parse(s || '{}');
   const scaled = (ms) => Math.max(1000, Math.round(ms / speed));
@@ -356,7 +356,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
 
     // Accounts, alliances and messages stay; the world itself starts over.
     db.exec(`DELETE FROM movements; DELETE FROM build_queue; DELETE FROM train_queue; DELETE FROM units;
-             DELETE FROM buildings; DELETE FROM heroes; DELETE FROM villages;`);
+             DELETE FROM buildings; DELETE FROM heroes; DELETE FROM hero_adventures; DELETE FROM hero_items; DELETE FROM villages;`);
     q("DELETE FROM meta WHERE key IN ('world', 'stones', 'glory_at', 'winner')").run();
     q('UPDATE alliances SET glory = 0').run();
     q('UPDATE users SET glory = 0, protected_until = ?').run(t + Math.round((protectionHours * 3600_000) / speed));
@@ -482,6 +482,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const units = parse(m.units);
     const cargo = parse(m.cargo);
     const target = getVillage(m.to_id);
+
+    if (m.kind === 'adventure') return arriveAdventure(m, t);
 
     if (m.kind === 'trade_return') {
       // Merchants that had to turn around bring their goods back.
@@ -648,22 +650,28 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     // Champions: the attacker's (if it came along) and any standing among the defenders.
     const attHero = units.hero ? getHero(home.user_id) : null;
     const attPts = heroPoints(attHero);
+    const attGear = gearOf(attHero?.user_id);
     const defPts = new Map();
-    for (const s of stacks.filter((st) => st.type === 'hero')) defPts.set(s.home_id, heroPoints(getHero(getVillage(s.home_id)?.user_id)));
+    const defGear = new Map();
+    for (const s of stacks.filter((st) => st.type === 'hero')) {
+      const owner = getVillage(s.home_id)?.user_id;
+      defPts.set(s.home_id, heroPoints(getHero(owner)));
+      defGear.set(s.home_id, gearOf(owner));
+    }
     const defenseBonus = [...defPts.values()].reduce((sum, p) => sum + p.shield * HERO.shieldPerPoint, 0);
 
     const result = battle({
       attackers: Object.entries(units).map(([type, count]) => ({
-        type, count, clan: attackerClan, extra: type === 'hero' ? attPts.strength * HERO.strengthPerPoint : 0,
+        type, count, clan: attackerClan, extra: type === 'hero' ? attPts.strength * HERO.strengthPerPoint + attGear.weapon : 0,
       })),
       defenders: stacks.map((s) => ({
         type: s.type, count: s.count, clan: homes.get(s.home_id),
-        extra: s.type === 'hero' ? (defPts.get(s.home_id)?.strength ?? 0) * HERO.strengthPerPoint : 0,
+        extra: s.type === 'hero' ? (defPts.get(s.home_id)?.strength ?? 0) * HERO.strengthPerPoint + (defGear.get(s.home_id)?.armor ?? 0) : 0,
       })),
       wallLevel: target.is_stone ? STONE.wall : levels.wall,
       defenderClan,
       mode: m.kind,
-      attackBonus: attHero ? attPts.leader * HERO.leaderPerPoint : 0,
+      attackBonus: attHero ? attPts.leader * HERO.leaderPerPoint + attGear.banner / 100 : 0,
       defenseBonus,
     });
 
@@ -1190,13 +1198,13 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const homeOwner = getVillage(m.home_id)?.user_id ?? null;
     // You never see the size of someone else's army on its way to you.
     const visible = homeOwner === userId;
-    const land = { name: 'Obebott land', x: m.to_x, y: m.to_y };
+    const land = { name: parse(m.info ?? '{}').name ?? 'Obebott land', x: m.to_x, y: m.to_y };
     return {
       id: m.id,
       kind: m.kind,
       direction: m.to_id === vid && !outgoing ? 'in' : 'out',
       from: m.from_id === 0 && m.to_x != null ? land : ref(m.from_id),
-      to: m.kind === 'settle' ? land : ref(m.to_id),
+      to: m.kind === 'settle' || m.kind === 'adventure' ? land : ref(m.to_id),
       units: visible ? units : null,
       cargo: visible || m.kind === 'trade' ? parse(m.cargo) : null,
       startedAt: m.started_at,
@@ -1793,6 +1801,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   function heroGainXp(userId, xp, t) {
     const h = getHero(userId);
     if (!h || !(xp > 0)) return;
+    xp *= 1 + gearOf(userId).amulet / 100;
     const before = heroLevel(h.xp);
     const after = heroLevel(h.xp + xp);
     q('UPDATE heroes SET xp = xp + ? WHERE user_id = ?').run(xp, userId);
@@ -1807,13 +1816,145 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     q('UPDATE heroes SET alive = 0 WHERE user_id = ?').run(userId);
     // Any champion left standing in a stack (e.g. a partial loss rounded away) is gone too.
     q("DELETE FROM units WHERE home_id = ? AND type = 'hero'").run(h.home_id);
-    report(userId, t, 'hero', 'Din kämpe har fallit', { fell: true, where: villageRef(where), level: heroLevel(h.xp) });
+    report(userId, t, 'hero', 'Din kämpe har fallit', { fell: true, where: where?.id ? villageRef(where) : where, level: heroLevel(h.xp) });
   }
+
+  // --- Adventures and equipment ---------------------------------------------------------------
+
+  const adventureRisk = (pts, difficulty) => Math.max(0.01, ADVENTURE.levels[difficulty].risk - pts.strength * ADVENTURE.riskPerStrength);
+
+  function itemsOf(userId) {
+    return q('SELECT * FROM hero_items WHERE user_id = ? ORDER BY equipped DESC, slot, tier DESC').all(userId).map((i) => ({
+      id: i.id, slot: i.slot, slotName: ITEM_SLOTS[i.slot].name, tier: i.tier, name: ITEM_SLOTS[i.slot].tiers[i.tier - 1],
+      effect: ITEM_SLOTS[i.slot].effect(itemValue(i.slot, i.tier)), equipped: !!i.equipped,
+    }));
+  }
+
+  /** What the equipped items add: weapon/armor in points, banner and amulet in percent. */
+  function gearOf(userId) {
+    const out = { weapon: 0, armor: 0, banner: 0, amulet: 0 };
+    if (!userId) return out;
+    for (const i of q('SELECT slot, tier FROM hero_items WHERE user_id = ? AND equipped = 1').all(userId)) out[i.slot] = itemValue(i.slot, i.tier);
+    return out;
+  }
+
+  /** Keep a few adventures open: a new one now and then, old ones fade away. */
+  function refreshAdventures(userId, t) {
+    const h = getHero(userId);
+    if (!h) return;
+    q('DELETE FROM hero_adventures WHERE user_id = ? AND expires_at <= ?').run(userId, t);
+    const every = Math.round((ADVENTURE.everyHours * 3600_000) / speed);
+    let next = h.next_adventure_at || t;
+    let open = q('SELECT COUNT(*) AS n FROM hero_adventures WHERE user_id = ?').get(userId).n;
+    const home = getVillage(h.home_id);
+    while (next <= t && home) {
+      if (open < ADVENTURE.max) {
+        const spot = adventureSpot(home);
+        if (spot) {
+          const r = random();
+          const difficulty = r < 0.45 ? 1 : r < 0.8 ? 2 : 3;
+          const name = ADVENTURE_SITES[Math.floor(random() * ADVENTURE_SITES.length)];
+          q('INSERT INTO hero_adventures (user_id, name, x, y, difficulty, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+            .run(userId, name, spot.x, spot.y, difficulty, next + Math.round((ADVENTURE.lastsHours * 3600_000) / speed));
+          open++;
+        }
+      }
+      next += every;
+      if (next < t - every * ADVENTURE.max) next = t - every * (ADVENTURE.max - 1); // do not catch up forever after a long absence
+    }
+    q('UPDATE heroes SET next_adventure_at = ? WHERE user_id = ?').run(next, userId);
+  }
+
+  function adventureSpot(home) {
+    for (let i = 0; i < 40; i++) {
+      const a = random() * Math.PI * 2;
+      const d = ADVENTURE.minDistance + random() * (ADVENTURE.maxDistance - ADVENTURE.minDistance);
+      const x = Math.round(home.x + Math.cos(a) * d), y = Math.round(home.y + Math.sin(a) * d);
+      if (tileFree(x, y)) return { x, y };
+    }
+    // Crowded around home: take the first free tile in the allowed ring.
+    for (let d = ADVENTURE.minDistance; d <= ADVENTURE.maxDistance; d++) {
+      for (let dx = -d; dx <= d; dx++) {
+        for (const dy of [-d, d]) {
+          if (tileFree(home.x + dx, home.y + dy)) return { x: home.x + dx, y: home.y + dy };
+          if (tileFree(home.x + dy, home.y + dx)) return { x: home.x + dy, y: home.y + dx };
+        }
+      }
+    }
+    return null;
+  }
+
+  const startAdventure = command((userId, adventureId) => {
+    const h = getHero(userId);
+    if (!h || !h.alive) throw new GameError('Kämpen kan inte ge sig av nu.');
+    const adv = q('SELECT * FROM hero_adventures WHERE id = ? AND user_id = ?').get(Number(adventureId), userId);
+    if (!adv) throw new GameError('Äventyret finns inte längre.', 404);
+    if (!q("SELECT 1 FROM units WHERE village_id = ? AND home_id = ? AND type = 'hero'").get(h.home_id, h.home_id)) {
+      throw new GameError('Kämpen måste vara hemma i huvudgården för att ge sig ut på äventyr.');
+    }
+    const home = getVillage(h.home_id);
+    const t = clock();
+    setStack(home.id, home.id, 'hero', 0);
+    const ms = scaled(travelTime(distance(home, adv), UNITS.hero.speed * (CLANS[getUser(userId).clan].speed ?? 1)));
+    q(`INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, to_x, to_y, info)
+       VALUES ('adventure', ?, 0, ?, '{"hero":1}', '{}', ?, ?, ?, ?, ?)`)
+      .run(home.id, home.id, t, t + ms, adv.x, adv.y, JSON.stringify({ difficulty: adv.difficulty, name: adv.name }));
+    q('DELETE FROM hero_adventures WHERE id = ?').run(adv.id);
+    return { arrivesAt: t + ms };
+  });
+
+  function arriveAdventure(m, t) {
+    const home = getVillage(m.home_id);
+    if (!home?.user_id) return;
+    const userId = home.user_id;
+    const h = getHero(userId);
+    const info = parse(m.info);
+    const difficulty = ADVENTURE.levels[info.difficulty] ? info.difficulty : 1;
+    const place = { name: info.name ?? 'Okänd plats', x: m.to_x, y: m.to_y };
+    const pts = heroPoints(h);
+    if (random() < adventureRisk(pts, difficulty)) {
+      heroFell(userId, t, place);
+      return;
+    }
+    const level = heroLevel(h.xp);
+    const xp = Math.round(ADVENTURE.levels[difficulty].xp * (1 + level * 0.1));
+    heroGainXp(userId, xp, t);
+    const each = Math.round(60 * difficulty * (level + 2));
+    const loot = Object.fromEntries(RESOURCES.map((r) => [r, Math.round(each * (0.5 + random()))]));
+    let item = null;
+    if (random() < ADVENTURE.itemChance[difficulty]) {
+      const slots = Object.keys(ITEM_SLOTS);
+      const slot = slots[Math.floor(random() * slots.length)];
+      const tier = Math.max(1, Math.min(3, difficulty - (random() < 0.3 ? 1 : 0)));
+      q('INSERT INTO hero_items (user_id, slot, tier, found_at) VALUES (?, ?, ?, ?)').run(userId, slot, tier, t);
+      item = { slot, tier, name: ITEM_SLOTS[slot].tiers[tier - 1], effect: ITEM_SLOTS[slot].effect(itemValue(slot, tier)) };
+    }
+    // Home again with the loot: from open land, like settlers turning back.
+    const back = t + (t - m.started_at);
+    q("INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, to_x, to_y, info) VALUES ('return', 0, ?, ?, '{\"hero\":1}', ?, ?, ?, ?, ?, ?)")
+      .run(home.id, home.id, JSON.stringify(loot), t, back, m.to_x, m.to_y, JSON.stringify({ name: place.name }));
+    report(userId, t, 'adventure', `Äventyr: ${place.name}`, { place, difficulty, level: ADVENTURE.levels[difficulty].name, xp, loot, item });
+  }
+
+  const equipItem = command((userId, itemId, on = true) => {
+    const item = q('SELECT * FROM hero_items WHERE id = ? AND user_id = ?').get(Number(itemId), userId);
+    if (!item) throw new GameError('Föremålet hittades inte.', 404);
+    if (on) q('UPDATE hero_items SET equipped = 0 WHERE user_id = ? AND slot = ?').run(userId, item.slot);
+    q('UPDATE hero_items SET equipped = ? WHERE id = ?').run(on ? 1 : 0, item.id);
+    return { ok: true };
+  });
+
+  const dropItem = command((userId, itemId) => {
+    const r = q('DELETE FROM hero_items WHERE id = ? AND user_id = ?').run(Number(itemId), userId);
+    if (!r.changes) throw new GameError('Föremålet hittades inte.', 404);
+    return { ok: true };
+  });
 
   function heroView(userId) {
     return tx(() => {
       processDue(clock());
       ensureHero(userId);
+      refreshAdventures(userId, clock());
       const h = getHero(userId);
       if (!h) throw new GameError('Du har ingen kämpe.', 404);
       const ref = refCache();
@@ -1823,11 +1964,17 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       const moving = at ? null : q("SELECT * FROM movements WHERE home_id = ? AND units LIKE '%\"hero\"%'").get(h.home_id);
       const reviving = q("SELECT * FROM train_queue WHERE village_id = ? AND type = 'hero'").get(h.home_id);
       const rev = heroRevival(level);
+      const gear = gearOf(userId);
       return {
         name: UNITS.hero.name, level, maxLevel: HERO.maxLevel, xp: Math.floor(h.xp),
         levelXp: heroXpFor(level), nextXp: level < HERO.maxLevel ? heroXpFor(level + 1) : null,
         points: pts, free: level - pointsSpent(pts), skills: HERO.skills,
-        atk: UNITS.hero.atk + pts.strength * HERO.strengthPerPoint, def: UNITS.hero.def + pts.strength * HERO.strengthPerPoint,
+        atk: UNITS.hero.atk + pts.strength * HERO.strengthPerPoint + gear.weapon,
+        def: UNITS.hero.def + pts.strength * HERO.strengthPerPoint + gear.armor,
+        gear, items: itemsOf(userId), slots: Object.fromEntries(Object.entries(ITEM_SLOTS).map(([k, sl]) => [k, sl.name])),
+        adventures: q('SELECT id, name, x, y, difficulty, expires_at AS expiresAt FROM hero_adventures WHERE user_id = ? ORDER BY expires_at').all(userId)
+          .map((a) => ({ ...a, level: ADVENTURE.levels[a.difficulty].name, risk: adventureRisk(pts, a.difficulty), distance: Math.round(distance(getVillage(h.home_id), a) * 10) / 10 })),
+        atHome: !!at && at.village_id === h.home_id,
         speed: UNITS.hero.speed, alive: !!h.alive, home: ref(h.home_id),
         where: at ? ref(at.village_id) : null,
         moving: moving ? movementView(moving, h.home_id, userId, ref) : null,
@@ -1948,7 +2095,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     db, speed, mapRadius, tx, processDue, ensureWorld, createPlayer, settle, cleanup,
     build, cancelBuild, train, sendTroops, sendResources, returnTroops, renameVillage,
     villageState, me, map, ranking, reports, readReport, deleteReport, gloryView, hallOfFame,
-    heroView, heroSkill, reviveHero, overview,
+    heroView, heroSkill, reviveHero, overview, startAdventure, equipItem, dropItem,
     proposePact, answerPact, declareWar, endRelation, allianceReports, readAllianceReport,
     forumThreads, forumThread, createThread, replyThread, deleteThread,
     // Exposed for tests.
