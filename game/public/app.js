@@ -188,7 +188,8 @@ function noticeChanges(prev, cur) {
     const text = `${fresh.length === 1 ? 'En fientlig här' : `${fresh.length} fientliga härar`} på väg mot ${first.village}, framme om ${fmtDur(first.arrivesAt - now())}.`;
     toast(`⚔️ ${text}`, true);
     notify('⚔️ Anfall på väg!', text, 'overview');
-  }
+    play('horn');
+  } else if (cur.unreadReports > prev.unreadReports || cur.unreadMessages > prev.unreadMessages) play('chime');
   if (cur.unreadReports > prev.unreadReports) notify('📜 Ny rapport', `${cur.unreadReports} olästa rapporter.`, 'reports');
   if (cur.unreadMessages > prev.unreadMessages) notify('✉️ Nytt meddelande', `${cur.unreadMessages} olästa meddelanden.`, 'messages');
 }
@@ -204,6 +205,56 @@ async function toggleNotify() {
     localStorage.removeItem(NOTIFY_KEY);
     toast('Aviseringar på. Du får en avisering om anfall, rapporter och meddelanden när spelet ligger i en annan flik.');
   }
+  renderGame();
+}
+
+// --- Sound --------------------------------------------------------------------------------------
+// Made on the fly with Web Audio, so the game ships no sound files. Off until the player turns it on
+// (browsers only allow audio after a click anyway).
+
+const SOUND_KEY = 'runriket.sound';
+let audioCtx = null;
+const soundOn = () => localStorage.getItem(SOUND_KEY) === 'on';
+
+function tone(ctx, { freq, to, start = 0, dur = 0.3, type = 'sine', gain = 0.12, filter }) {
+  const t0 = ctx.currentTime + start;
+  const osc = ctx.createOscillator();
+  const amp = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (to) osc.frequency.exponentialRampToValueAtTime(to, t0 + dur * 0.6);
+  amp.gain.setValueAtTime(0.0001, t0);
+  amp.gain.exponentialRampToValueAtTime(gain, t0 + Math.min(0.08, dur / 4));
+  amp.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  let node = osc;
+  if (filter) { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = filter; osc.connect(f); node = f; }
+  node.connect(amp).connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.05);
+}
+
+const SOUNDS = {
+  // A war horn: two long, low calls.
+  horn: [{ freq: 98, to: 131, dur: 1.1, type: 'sawtooth', gain: 0.16, filter: 700 }, { freq: 98, to: 147, start: 1.25, dur: 1.4, type: 'sawtooth', gain: 0.16, filter: 700 }],
+  // A report or a letter: a soft bell.
+  chime: [{ freq: 784, dur: 0.6, gain: 0.08 }, { freq: 1175, start: 0.12, dur: 0.8, gain: 0.06 }],
+  // A building is done: two knocks of a mallet on wood.
+  build: [{ freq: 330, to: 180, dur: 0.12, type: 'triangle', gain: 0.2 }, { freq: 330, to: 180, start: 0.18, dur: 0.14, type: 'triangle', gain: 0.2 }, { freq: 523, start: 0.4, dur: 0.5, gain: 0.06 }],
+};
+
+function play(kind) {
+  if (!soundOn() || !window.AudioContext) return;
+  try {
+    audioCtx ??= new AudioContext();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    for (const t of SOUNDS[kind]) tone(audioCtx, t);
+  } catch { /* no sound is fine */ }
+}
+
+function toggleSound() {
+  if (soundOn()) localStorage.removeItem(SOUND_KEY);
+  else { localStorage.setItem(SOUND_KEY, 'on'); play('chime'); }
+  toast(soundOn() ? 'Ljud på.' : 'Ljud av.');
   renderGame();
 }
 
@@ -227,6 +278,8 @@ async function refresh(force = false) {
     const t0 = Date.now();
     const [v] = await Promise.all([api('GET', `/api/village/${S.vid}`), loadMe()]);
     S.offset = v.now - Math.round((t0 + Date.now()) / 2);
+    // A job that was in this village's queue and is gone now has been finished.
+    if (S.v?.village.id === v.village.id && S.v.buildQueue.some((j) => !v.buildQueue.some((k) => k.id === j.id) && j.endsAt <= now() + 2000)) play('build');
     S.v = v;
     S.fetchedAt = Date.now();
     if (!S.mapCenter) S.mapCenter = { x: v.village.x, y: v.village.y };
@@ -345,6 +398,7 @@ function renderGame() {
             S.me.villages.map((x) => h('option', { value: x.id, selected: x.id === S.vid }, `${x.capital ? '★ ' : ''}${x.name} (${x.x}|${x.y})`)))
           : null,
         canNotify() ? h('button', { class: 'link', onclick: toggleNotify, title: 'Avisering från webbläsaren om anfall, rapporter och meddelanden medan spelet är öppet' }, notifyEnabled() ? [icon('s-bell'), ' Aviseringar på'] : [icon('s-bell-off'), ' Aviseringar av']) : null,
+        window.AudioContext ? h('button', { class: 'link', onclick: toggleSound, title: 'Horn vid anfall, klocka vid rapporter och meddelanden, knackning när ett bygge blir klart' }, soundOn() ? 'Ljud på' : 'Ljud av') : null,
         h('button', { class: 'link', onclick: logout }, 'Logga ut'))),
     h('div', { class: 'resbar' },
       S.rules.resources.map(({ key, name }) => {
@@ -449,6 +503,7 @@ function renderVillage() {
         v.village.isCapital ? ' · ★ Huvudgård' : ` · Lojalitet ${v.village.loyalty} %`,
         ` · Byar ${v.slots.used}/${v.slots.allowed}`,
         v.upkeep > 0 ? ` · Trupperna äter ${fmtNum(v.upkeep)} föda/h` : '')),
+    renderVillageScene(),
     renderQuests(),
     queue.length
       ? h('section', { class: 'panel' },
@@ -472,7 +527,7 @@ function renderVillage() {
       else if (b.missing.length) reason = `Kräver ${b.missing.map((m) => `${m.name} ${m.level}`).join(', ')}`;
       else if (tooBig) reason = 'Bygg ut förrådet först';
       else if (queueFull) reason = 'Byggkön är full';
-      return h('article', { class: `building ${b.level === 0 ? 'unbuilt' : ''}` },
+      return h('article', { class: `building ${b.level === 0 ? 'unbuilt' : ''}`, id: `card-${b.type}` },
         h('header', {},
           h('span', { class: 'bicon' }, BUILDING_ICON[b.type]),
           h('div', {}, h('h3', {}, b.name), h('span', { class: 'level' }, b.level ? `Nivå ${b.level}` : 'Inte byggd'))),
@@ -486,6 +541,61 @@ function renderVillage() {
         }, reason || (lacks ? 'För lite råvaror' : b.level ? `Bygg ut till nivå ${b.nextLevel}` : 'Bygg')));
     })),
   ];
+}
+
+// --- Village scene ------------------------------------------------------------------------------
+// A picture of the village: every built building stands on its own spot, with its level on a shield.
+// Spots are bottom-centre points in the 1000x360 backdrop (public/gfx/village-*.svg) and a size.
+
+const SCENE_SPOTS = {
+  hall: [480, 258, 130], thing: [330, 205, 64], storehouse: [625, 214, 74], smithy: [310, 284, 68],
+  yard: [640, 296, 70], stable: [765, 226, 72], market: [530, 350, 70], cellar: [405, 340, 56],
+  wall: [885, 214, 64], lumber: [130, 304, 76], quarry: [225, 350, 70], mine: [935, 222, 62],
+  farm: [690, 356, 78], harbor: [880, 338, 88],
+};
+
+function svgEl(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  for (const c of children.flat()) if (c) el.append(c);
+  return el;
+}
+
+function renderVillageScene() {
+  const v = S.v;
+  const building = new Set(v.buildQueue.map((j) => j.type));
+  const coast = !!v.village.coastal;
+  const showCard = (type) => {
+    const card = document.getElementById(`card-${type}`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.classList.remove('flash');
+    void card.offsetWidth; // restart the animation
+    card.classList.add('flash');
+  };
+  const items = v.buildings
+    .filter((b) => SCENE_SPOTS[b.type] && (b.level > 0 || building.has(b.type)))
+    .sort((a, b) => SCENE_SPOTS[a.type][1] - SCENE_SPOTS[b.type][1])
+    .map((b) => {
+      const [cx, bottom, size] = SCENE_SPOTS[b.type];
+      const x = cx - size / 2, y = bottom - size;
+      const label = `${b.name}${b.level ? `, nivå ${b.level}` : ''}${building.has(b.type) ? ' (byggs)' : ''}`;
+      const g = svgEl('g', { class: `spot${b.level === 0 ? ' planned' : ''}${building.has(b.type) ? ' busy' : ''}`, tabindex: 0, role: 'button', 'aria-label': label },
+        svgEl('title', {}, label),
+        svgEl('ellipse', { cx, cy: bottom - 2, rx: size * 0.42, ry: size * 0.09, class: 'shadow' }),
+        svgEl('use', { href: `/icons.svg#b-${b.type}`, x, y, width: size, height: size }),
+        b.level ? svgEl('g', { class: 'badge' },
+          svgEl('circle', { cx: x + size - 4, cy: y + 8, r: 11 }),
+          svgEl('text', { x: x + size - 4, y: y + 12.5, 'text-anchor': 'middle' }, String(b.level))) : null,
+        building.has(b.type) ? svgEl('use', { href: '/icons.svg#b-smithy', x: x - 6, y: y - 2, width: 26, height: 26, class: 'hammer' }) : null);
+      g.addEventListener('click', () => showCard(b.type));
+      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showCard(b.type); } });
+      return g;
+    });
+  return h('section', { class: 'scene' },
+    svgEl('svg', { viewBox: '0 0 1000 360', class: 'scene-svg', role: 'group', 'aria-label': `Bild av ${v.village.name}` },
+      svgEl('image', { href: `/gfx/village-${coast ? 'coast' : 'inland'}.svg`, x: 0, y: 0, width: 1000, height: 360, preserveAspectRatio: 'xMidYMid slice' }),
+      items));
 }
 
 function renderRename() {
@@ -613,7 +723,7 @@ function renderMap() {
   const grid = h('div', { class: 'map' },
     m.tiles.map((t) => {
       const v = t.village;
-      let cls = `tile t-${t.terrain}`;
+      let cls = `tile t-${t.terrain}${(Math.imul(t.x, 73856093) ^ Math.imul(t.y, 19349663)) & 4 ? ' alt' : ''}`;
       if (v) cls += v.userId === S.me.id ? ' own' : v.camp || (v.stone && !v.userId) ? ' camp' : S.me.alliance && v.allianceId === S.me.alliance.id ? ' ally' : ' player';
       if (v?.stone) cls += ' stone';
       if (v?.relation) cls += v.relation === 'war' ? ' war' : ' pact';

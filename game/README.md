@@ -67,9 +67,18 @@ npm test           # 27 tester av regler, motor och API
 - Servern kör händelserna varje sekund och före varje förfrågan. Allt sker i transaktioner.
 - Klienten (`public/`) är vanlig JavaScript utan byggsteg. Den räknar upp råvaror och nedräkningar lokalt och hämtar nytt läge när något blir klart.
 
-## Grafik
+## Grafik och ljud
 
-All grafik är spelets egen: ett ark med 54 SVG-ikoner i `public/icons.svg` (råvaror, byggnader, trupper, utrustning, kartmarkeringar och symboler). Arket skapas av `tools/make-icons.py`; ändra där och kör `python3 tools/make-icons.py public/icons.svg`. Klienten ritar ikonerna med `<svg><use href="/icons.svg#id">`, så de skalas skarpt och fungerar med den strikta innehållspolicyn. Bara flikrubriken och webbläsarens aviseringar använder emoji, eftersom de inte kan visa SVG.
+All grafik är spelets egen och ritad som SVG, så den är skarp i alla storlekar och fungerar med den strikta innehållspolicyn.
+
+- **Ikoner:** 54 ikoner i `public/icons.svg` (råvaror, byggnader, trupper, utrustning, kartmarkeringar och symboler), skapade av `tools/make-icons.py`. Klienten ritar dem med `<svg><use href="/icons.svg#id">`.
+- **Byvy:** överst i byn finns en bild av gården där varje byggd byggnad står på sin plats med nivån på en sköld. Byar vid vatten får en strand där hamnen ligger. Det som byggs just nu syns med en hammare, och ett klick på en byggnad leder till dess kort.
+- **Karta:** ritade rutor för äng, skog, kullar, fjäll och sjö, i två varianter var.
+- **Startsidan:** en bild av en fjord med ett långskepp.
+- Landskapen skapas av `tools/make-gfx.py` (`python3 tools/make-gfx.py public/gfx`).
+- **Ljud:** skapas i webbläsaren med Web Audio, utan ljudfiler. Det ljuder ett krigshorn när en fientlig här är på väg, en klocka vid nya rapporter och meddelanden och en knackning när ett bygge blir klart. Ljudet är avstängt tills spelaren slår på det.
+
+Bara flikrubriken och webbläsarens aviseringar använder emoji, eftersom de inte kan visa SVG.
 
 ## Nästa steg
 
@@ -79,4 +88,4 @@ Kvar:
 
 1. **Driftsättning för riktiga spelare:** HTTPS, backup, övervakning och riktig webbpush (service worker) så att aviseringar når fram även när spelet är stängt.
 2. **Balans och test med riktiga spelare**, och skydd mot fusk med flera konton.
-3. **Mer grafik:** illustrerade byar och kartterräng i stället för färgrutor, och ljud.
+3. **Mer liv i grafiken:** byggnader som ser olika ut på olika nivåer, årstider och dygnets rytm i byvyn, och musik.

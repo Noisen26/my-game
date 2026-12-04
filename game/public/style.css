@@ -296,3 +296,33 @@ button.danger { border-color: var(--red); color: #ffb4a3; }
 .map .tile .ic, .tile .ic { width: 78%; height: 78%; vertical-align: middle; }
 .legend .ic { width: 1.2em; height: 1.2em; }
 .tabs .ic { width: 1.1em; height: 1.1em; }
+
+/* Scenery (public/gfx, made by tools/make-gfx.py) */
+.t-meadow { background: #5d7a3a url(/gfx/t-meadow-1.svg) center / cover; }
+.t-forest { background: #2f5a2c url(/gfx/t-forest-1.svg) center / cover; }
+.t-hills { background: #8a7a4e url(/gfx/t-hills-1.svg) center / cover; }
+.t-mountain { background: #7b7f86 url(/gfx/t-mountain-1.svg) center / cover; }
+.t-lake { background: #2f5d84 url(/gfx/t-lake-1.svg) center / cover; }
+.t-meadow.alt { background-image: url(/gfx/t-meadow-2.svg); }
+.t-forest.alt { background-image: url(/gfx/t-forest-2.svg); }
+.t-hills.alt { background-image: url(/gfx/t-hills-2.svg); }
+.t-mountain.alt { background-image: url(/gfx/t-mountain-2.svg); }
+.t-lake.alt { background-image: url(/gfx/t-lake-2.svg); }
+.tile .ic { filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .7)); }
+
+.scene { margin: 0 0 18px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: #2b3a2a; }
+.scene-svg { display: block; width: 100%; height: auto; }
+.scene .spot { cursor: pointer; transition: transform .15s; transform-box: fill-box; transform-origin: 50% 100%; outline: none; }
+.scene .spot:hover, .scene .spot:focus-visible { transform: scale(1.08); }
+.scene .spot:focus-visible use { filter: drop-shadow(0 0 4px #fff); }
+.scene .shadow { fill: rgba(0, 0, 0, .28); }
+.scene .badge circle { fill: #2a1d12; stroke: #e0b43c; stroke-width: 2; }
+.scene .badge text { fill: #f3e2b4; font: 700 13px system-ui, sans-serif; }
+.scene .planned > use:first-of-type { opacity: .45; }
+.scene .hammer { animation: knock .9s ease-in-out infinite; transform-box: fill-box; transform-origin: 80% 80%; }
+@keyframes knock { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-18deg); } }
+.building.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { 0% { box-shadow: 0 0 0 3px var(--gold); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: reduce) { .scene .hammer, .building.flash { animation: none; } .scene .spot { transition: none; } }
+
+.login .hero { background: linear-gradient(rgba(13, 10, 8, .15), rgba(13, 10, 8, .75)), url(/gfx/login.svg) center / cover; border-radius: var(--radius); padding: 56px 20px 28px; border: 1px solid var(--line); }
