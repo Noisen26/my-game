@@ -1328,10 +1328,15 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const unreadMessages = q('SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND read = 0 AND recipient_deleted = 0').get(userId).n;
     const alliance = u.alliance_id ? q('SELECT id, name, tag FROM alliances WHERE id = ?').get(u.alliance_id) : null;
     const invites = q('SELECT COUNT(*) AS n FROM alliance_invites WHERE user_id = ?').get(userId).n;
+    // Hostile armies on their way to any of the player's villages or stones (kind and size stay hidden).
+    const threats = q(`SELECT m.id, m.arrives_at AS arrivesAt, t.id AS villageId, t.name AS village FROM movements m
+                       JOIN villages t ON t.id = m.to_id JOIN villages h ON h.id = m.home_id
+                       WHERE t.user_id = ? AND m.kind IN ('attack', 'raid', 'scout') AND COALESCE(h.user_id, 0) != ?
+                       ORDER BY m.arrives_at LIMIT 50`).all(userId, userId);
     return {
       id: u.id, name: u.name, clan: u.clan, clanName: CLANS[u.clan].name,
       protectedUntil: u.protected_until, villages, unreadReports: unread, unreadMessages,
-      alliance: alliance ? { ...alliance, role: u.alliance_role } : null, allianceInvites: invites,
+      alliance: alliance ? { ...alliance, role: u.alliance_role } : null, allianceInvites: invites, threats,
       stones, season: { number: metaGet('season') ?? 1, riseAt: ss.riseAt, risen: ss.risen, winner: ss.winner, resetAt: resetAt(ss) },
     };
   }

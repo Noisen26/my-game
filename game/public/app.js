@@ -147,11 +147,65 @@ const unitList = (units) => {
 
 const placeName = (ref) => (ref ? `${ref.name} (${ref.x}|${ref.y})${ref.owner ? ` · ${ref.owner}` : ''}` : 'okänd plats');
 
+// --- Notifications ------------------------------------------------------------------------------
+// While the game is open in a tab, new hostile armies, reports and messages show up in the tab title
+// and, if the player allows it, as a notification from the browser. Real push to a closed browser
+// needs the game served over HTTPS with a service worker; that comes with a public deployment.
+
+const NOTIFY_KEY = 'runriket.notify';
+const canNotify = () => 'Notification' in window;
+const notifyEnabled = () => canNotify() && Notification.permission === 'granted' && localStorage.getItem(NOTIFY_KEY) !== 'off';
+
+function updateTitle(me) {
+  const threats = me?.threats?.length ?? 0;
+  const unread = (me?.unreadReports ?? 0) + (me?.unreadMessages ?? 0);
+  document.title = `${threats ? `⚔️${threats} ` : ''}${unread ? `(${unread}) ` : ''}Runriket`;
+}
+
+function notify(title, body, tab) {
+  if (!notifyEnabled() || !document.hidden) return;
+  try {
+    const n = new Notification(title, { body, tag: `runriket-${tab}`, icon: '/favicon.svg' });
+    n.onclick = () => { window.focus(); switchTab(tab); n.close(); };
+  } catch { /* some browsers only allow notifications from a service worker */ }
+}
+
+function noticeChanges(prev, cur) {
+  updateTitle(cur);
+  if (!prev || prev.id !== cur.id) return; // first load after login: nothing is "new"
+  const known = new Set((prev.threats ?? []).map((t) => t.id));
+  const fresh = (cur.threats ?? []).filter((t) => !known.has(t.id));
+  if (fresh.length) {
+    const first = fresh[0];
+    const text = `${fresh.length === 1 ? 'En fientlig här' : `${fresh.length} fientliga härar`} på väg mot ${first.village}, framme om ${fmtDur(first.arrivesAt - now())}.`;
+    toast(`⚔️ ${text}`, true);
+    notify('⚔️ Anfall på väg!', text, 'overview');
+  }
+  if (cur.unreadReports > prev.unreadReports) notify('📜 Ny rapport', `${cur.unreadReports} olästa rapporter.`, 'reports');
+  if (cur.unreadMessages > prev.unreadMessages) notify('✉️ Nytt meddelande', `${cur.unreadMessages} olästa meddelanden.`, 'messages');
+}
+
+async function toggleNotify() {
+  if (!canNotify()) return toast('Din webbläsare kan inte visa aviseringar.', true);
+  if (notifyEnabled()) {
+    localStorage.setItem(NOTIFY_KEY, 'off');
+    toast('Aviseringar avstängda.');
+  } else {
+    const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (perm !== 'granted') return toast('Webbläsaren tillåter inte aviseringar. Ändra det i webbläsarens inställningar för sidan.', true);
+    localStorage.removeItem(NOTIFY_KEY);
+    toast('Aviseringar på. Du får en avisering om anfall, rapporter och meddelanden när spelet ligger i en annan flik.');
+  }
+  renderGame();
+}
+
 // --- Data loading -------------------------------------------------------------------------------
 
 async function loadMe() {
   const { user } = await api('GET', '/api/me');
+  const prev = S.me;
   S.me = user;
+  if (user) noticeChanges(prev, user);
   if (user && (!S.vid || !user.villages.some((v) => v.id === S.vid))) S.vid = user.villages[0]?.id ?? null;
 }
 
@@ -282,6 +336,7 @@ function renderGame() {
           ? h('select', { onchange: (e) => { S.vid = Number(e.target.value); S.renaming = false; refresh(true); } },
             S.me.villages.map((x) => h('option', { value: x.id, selected: x.id === S.vid }, `${x.capital ? '★ ' : ''}${x.name} (${x.x}|${x.y})`)))
           : null,
+        canNotify() ? h('button', { class: 'link', onclick: toggleNotify, title: 'Avisering från webbläsaren om anfall, rapporter och meddelanden medan spelet är öppet' }, notifyEnabled() ? '🔔 Aviseringar på' : '🔕 Aviseringar av') : null,
         h('button', { class: 'link', onclick: logout }, 'Logga ut'))),
     h('div', { class: 'resbar' },
       S.rules.resources.map(({ key, name }) => {
@@ -292,6 +347,14 @@ function renderGame() {
           h('span', { class: 'cap' }, '/', fmtNum(v.capacity)),
           h('span', { class: rate < 0 ? 'rate neg' : 'rate' }, `${rate >= 0 ? '+' : ''}${fmtNum(rate)}/h`));
       })),
+    S.me.threats?.length ? h('div', { class: 'threat-banner', role: 'alert' }, '⚔️ ',
+      S.me.threats.length === 1 ? 'En fientlig här' : `${S.me.threats.length} fientliga härar`, ' på väg. Första når ',
+      h('button', { class: 'link', onclick: () => {
+        const id = S.me.threats[0].villageId;
+        if (!S.me.villages.some((x) => x.id === id)) return switchTab('overview');
+        S.vid = id; S.renaming = false; S.tab = 'village'; refresh(true);
+      } }, S.me.threats[0].village),
+      ' om ', countdown(S.me.threats[0].arrivesAt), '.') : '',
     winner ? h('div', { class: 'winner-banner' }, '🏆 ', winnerName(winner), ' har vunnit säsongen. ',
       h('button', { class: 'link', onclick: () => switchTab('stones') }, 'Se ställningen')) : '',
     h('nav', { class: 'tabs' }, tabs.map(([k, label]) =>
