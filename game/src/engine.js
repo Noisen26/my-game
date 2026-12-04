@@ -11,6 +11,7 @@ import {
   carryCapacity, upkeep, battle, wallBonus, applyLosses, plunder, terrainAt, campLevelAt, BUILDING_ORDER, UNIT_ORDER,
   SETTLERS_NEEDED, LOYALTY_PER_JARL, LOYALTY_REGEN, LOYALTY_AFTER_CONQUEST, expansionSlots, ALLIANCE_MAX_MEMBERS,
   has, genitive, cleanPlayerText, LATIN_NAME, STONE, stoneSites, HERO, heroXpFor, heroLevel, heroRevival,
+  nearWater, seaFactor, HARBOR_SPEED_PER_LEVEL,
 } from './rules.js';
 
 export class GameError extends Error {
@@ -549,12 +550,15 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       .run(kind, m.to_id, origin.id, home.id, JSON.stringify(units), JSON.stringify(cargo), t, back);
   }
 
+  /** Speed multiplier for a journey that starts at (or returns to) the player's village `own`. */
+  const sea = (own, other) => seaFactor(levelsOf(own.id).harbor ?? 0, nearWater(own.x, own.y), nearWater(other.x, other.y));
+
   function returnArmy(fromId, home, units, cargo, t) {
     const alive = Object.fromEntries(Object.entries(units).filter(([, n]) => n > 0));
     if (!Object.keys(alive).length) return null;
     const from = getVillage(fromId);
     const clan = clanOfVillage(home);
-    const ms = scaled(travelTime(distance(from, home), armySpeed(alive, clan)));
+    const ms = scaled(travelTime(distance(from, home), armySpeed(alive, clan) * sea(home, from)));
     q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run('return', fromId, home.id, home.id, JSON.stringify(alive), JSON.stringify(cargo), t, t + ms);
     return t + ms;
@@ -946,7 +950,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   const build = command((userId, vid, type) => {
     if (!has(BUILDINGS, type)) throw new GameError('Okänd byggnad.');
     const b = BUILDINGS[type];
-    ownSettlement(userId, vid);
+    const here = ownSettlement(userId, vid);
+    if (type === 'harbor' && !nearWater(here.x, here.y)) throw new GameError('Byn ligger inte vid en sjö, så den kan inte ha någon hamn.');
     const t = clock();
     const v = settle(vid, t);
     const levels = levelsOf(vid);
@@ -1053,7 +1058,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     }
     for (const [type, n] of Object.entries(send)) setStack(vid, vid, type, have[type] - n);
     const clan = getUser(userId).clan;
-    const ms = scaled(travelTime(distance(home, target), armySpeed(send, clan)));
+    const ms = scaled(travelTime(distance(home, target), armySpeed(send, clan) * sea(home, target)));
     q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, target_owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(kind, vid, target.id, vid, JSON.stringify(send), '{}', t, t + ms, target.user_id ?? 0);
     return { arrivesAt: t + ms };
@@ -1073,7 +1078,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const have = homeUnits(home.id);
     if (have.settler < SETTLERS_NEEDED) throw new GameError(`Du har bara ${have.settler} nybyggare hemma.`);
     setStack(home.id, home.id, 'settler', have.settler - SETTLERS_NEEDED);
-    const ms = scaled(travelTime(distance(home, { x, y }), armySpeed(send, getUser(userId).clan)));
+    const ms = scaled(travelTime(distance(home, { x, y }), armySpeed(send, getUser(userId).clan) * sea(home, { x, y })));
     q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, to_x, to_y) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run('settle', home.id, 0, home.id, JSON.stringify(send), '{}', t, t + ms, x, y);
     return { arrivesAt: t + ms };
@@ -1106,7 +1111,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     if (needed > m.free) throw new GameError(`Det behövs ${needed} köpmän men bara ${m.free} är lediga.`);
     const t = clock();
     spend(settle(vid, t), cargo);
-    const ms = scaled(travelTime(distance(from, target), MERCHANT_SPEED * (CLANS[clan].speed ?? 1)));
+    const ms = scaled(travelTime(distance(from, target), MERCHANT_SPEED * (CLANS[clan].speed ?? 1) * sea(from, target)));
     q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, target_owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run('trade', vid, target.id, vid, JSON.stringify({ merchants: needed }), JSON.stringify(cargo), t, t + ms, target.user_id ?? 0);
     return { arrivesAt: t + ms };
@@ -1162,6 +1167,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         return cut > 0 ? `Träningstid −${cut} %` : 'Normal träningstid';
       }
       case 'market': return level === 1 ? '1 köpman' : `${level} köpmän`;
+      case 'harbor': return level > 0 ? `Långskepp: +${Math.round(HARBOR_SPEED_PER_LEVEL * level * 100)} % fart mellan platser vid vatten` : 'Inte byggd';
       case 'smithy': {
         const unlocks = Object.values(UNITS).filter((u) => u.req.smithy === level).map((u) => u.name.toLowerCase());
         return unlocks.length ? `Låser upp ${unlocks.join(' och ')}` : level > 0 ? `Smedja nivå ${level}` : 'Inte byggd';
@@ -1211,6 +1217,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       const eat = upkeepOf(vid) * speed;
       const queue = q('SELECT * FROM build_queue WHERE village_id = ? ORDER BY ends_at').all(vid);
       const queued = (type) => queue.filter((j) => j.type === type).length;
+      const coastal = nearWater(v.x, v.y);
 
       const buildings = BUILDING_ORDER.map((type) => {
         const b = BUILDINGS[type];
@@ -1224,6 +1231,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
           cost: maxed ? null : buildCost(type, nextLevel),
           time: maxed ? null : scaled(buildTime(type, nextLevel, Math.max(levels.hall, ...queue.filter((j) => j.type === 'hall').map((j) => j.level)))),
           missing: missingRequirements(b.req, levels).map((m) => ({ ...m, name: BUILDINGS[m.building].name })),
+          blocked: type === 'harbor' && !coastal ? 'Bara vid en sjö' : null,
         };
       });
 
@@ -1274,6 +1282,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
           renown: renown(levels),
           loyalty: Math.floor(v.loyalty),
           isCapital: !!v.is_capital,
+          coastal,
+          seaSpeed: seaFactor(levels.harbor ?? 0, coastal, true),
         },
         slots: slotsOf(userId),
         resources: Object.fromEntries(RESOURCES.map((res) => [res, v[res]])),
@@ -1344,7 +1354,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         const out = Math.abs(x) > mapRadius || Math.abs(y) > mapRadius;
         const v = byPos.get(`${x},${y}`);
         tiles.push({
-          x, y, terrain: out ? 'void' : terrainAt(x, y),
+          x, y, terrain: out ? 'void' : terrainAt(x, y), coastal: !out && nearWater(x, y),
           village: v ? {
             id: v.id, name: v.name, owner: v.owner, clan: v.clan, renown: v.renown, camp: v.npc_level || 0,
             userId: v.user_id, alliance: v.tag, allianceId: v.alliance_id, capital: !!v.is_capital,

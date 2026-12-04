@@ -37,7 +37,7 @@ const S = {
 const RES_ICON = { wood: '🪵', stone: '🪨', iron: '⛓️', food: '🌾' };
 const BUILDING_ICON = {
   hall: '🛖', lumber: '🪓', quarry: '⛏️', mine: '⚒️', farm: '🌾', storehouse: '📦', cellar: '🕳️',
-  wall: '🛡️', yard: '🎯', smithy: '🔨', stable: '🐎', market: '⚖️', thing: '🏛️',
+  wall: '🛡️', yard: '🎯', smithy: '🔨', stable: '🐎', market: '⚖️', harbor: '⛵', thing: '🏛️',
 };
 const UNIT_ICON = { spear: '🔱', axe: '🪓', archer: '🏹', scout: '👁️', rider: '🐎', berserker: '🐻', settler: '🧺', hero: '🗡️', jarl: '👑' };
 const KIND_NAME = {
@@ -373,6 +373,7 @@ function renderVillage() {
         `(${v.village.x}|${v.village.y}) · ${v.village.terrainName}`,
         bonus ? ` · +15 % ${S.rules.resources.find((r) => r.key === bonus).name.toLowerCase()}` : '',
         ` · Rykte ${v.village.renown}`,
+        v.village.coastal ? ` · ⛵ Vid vatten${v.village.seaSpeed > 1 ? ` (långskepp +${Math.round((v.village.seaSpeed - 1) * 100)} %)` : ''}` : '',
         v.village.isCapital ? ' · ★ Huvudgård' : ` · Lojalitet ${v.village.loyalty} %`,
         ` · Byar ${v.slots.used}/${v.slots.allowed}`,
         v.upkeep > 0 ? ` · Trupperna äter ${fmtNum(v.upkeep)} föda/h` : '')),
@@ -394,7 +395,8 @@ function renderVillage() {
       const lacks = b.cost && S.rules.resources.some(({ key }) => currentRes(key) + 1e-6 < b.cost[key]);
       const tooBig = b.cost && S.rules.resources.some(({ key }) => b.cost[key] > v.capacity);
       let reason = null;
-      if (!b.nextLevel) reason = 'Högsta nivå';
+      if (b.blocked) reason = b.blocked;
+      else if (!b.nextLevel) reason = 'Högsta nivå';
       else if (b.missing.length) reason = `Kräver ${b.missing.map((m) => `${m.name} ${m.level}`).join(', ')}`;
       else if (tooBig) reason = 'Bygg ut förrådet först';
       else if (queueFull) reason = 'Byggkön är full';
@@ -585,7 +587,9 @@ function renderMap() {
 
 function travelMs(tilesPerHour, target) {
   const d = Math.hypot(target.x - S.v.village.x, target.y - S.v.village.y);
-  return Math.max(1000, Math.round((d / tilesPerHour) * 3600_000 / S.rules.speed));
+  // Longships: faster between two places by the water (seaSpeed already includes the harbour level).
+  const sea = target.coastal && S.v.village.coastal ? S.v.village.seaSpeed : 1;
+  return Math.max(1000, Math.round((d / (tilesPerHour * sea)) * 3600_000 / S.rules.speed));
 }
 
 function renderTileInfo() {
@@ -597,6 +601,7 @@ function renderTileInfo() {
   const head = [
     h('h2', {}, v ? v.name : terr?.name ?? 'Okänt'),
     h('p', { class: 'muted' }, `(${t.x}|${t.y}) · ${terr?.name ?? ''} · ${dist.toFixed(1)} rutor bort`),
+    t.coastal ? h('p', { class: 'muted small' }, '⛵ Vid vatten', S.v.village.coastal && S.v.village.seaSpeed > 1 ? `: dina långskepp tar dig hit ${Math.round((S.v.village.seaSpeed - 1) * 100)} % snabbare.` : S.v.village.coastal ? '. Bygg en hamn för att segla hit snabbare.' : '.') : null,
   ];
   if (!v) {
     return [...head, h('p', {}, t.terrain === 'lake' ? 'Öppet vatten.' : 'Obebott land.'),

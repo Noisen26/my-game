@@ -76,6 +76,10 @@ export const BUILDINGS = {
     name: 'Marknad', max: 20, cost: [160, 140, 100, 60], time: 600, req: { hall: 3, storehouse: 2 },
     desc: 'Varje nivå ger en köpman som kan frakta råvaror till andra byar.',
   },
+  harbor: {
+    name: 'Hamn', max: 10, cost: [300, 160, 120, 80], time: 900, req: { hall: 3, lumber: 5 },
+    desc: 'Bara för byar vid en sjö. Långskepp tar härar och köpmän snabbare till andra platser vid vatten.',
+  },
   thing: {
     name: 'Tingshus', max: 20, cost: [320, 360, 300, 220], time: 1200, req: { hall: 5, storehouse: 3 },
     desc: 'Här samlas tinget. Tränar nybyggare och jarlar. På huvudgården ger var femte nivå plats för ytterligare en by.',
@@ -217,6 +221,20 @@ export const TERRAIN = {
   lake: { name: 'Sjö', bonus: null },
 };
 export const TERRAIN_BONUS = 1.15;
+
+/** A tile lies by the water when one of its eight neighbours is a lake (and it is not a lake itself). */
+export function nearWater(x, y) {
+  if (terrainAt(x, y) === 'lake') return false;
+  for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+    if ((dx || dy) && terrainAt(x + dx, y + dy) === 'lake') return true;
+  }
+  return false;
+}
+
+// Longships: +15 % speed per harbour level when both ends of the journey lie by the water.
+export const HARBOR_SPEED_PER_LEVEL = 0.15;
+export const seaFactor = (harborLevel, fromWater, toWater) =>
+  (harborLevel > 0 && fromWater && toWater ? 1 + HARBOR_SPEED_PER_LEVEL * harborLevel : 1);
 
 const roundTo5 = (n) => Math.max(5, Math.round(n / 5) * 5);
 
