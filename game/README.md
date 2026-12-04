@@ -27,6 +27,7 @@ npm test           # 27 tester av regler, motor och API
 | `COOKIE_SECURE` | av | Sätt `1` bakom HTTPS |
 | `STONE_DAYS` | 14 | Dagar (före hastighet) tills runstenarna reser sig |
 | `GLORY_GOAL` | 1000 | Ära som krävs för att vinna säsongen |
+| `SEASON_RESET_DAYS` | 3 | Dagar (före hastighet) från segern till att en ny värld startar |
 | `TRUST_PROXY` | av | Sätt `1` bakom en omvänd proxy, så att inloggningsspärren räknar per besökare (X-Forwarded-For) |
 
 ## Vad som finns
@@ -42,6 +43,9 @@ npm test           # 27 tester av regler, motor och API
 | **Uppdrag** | Plundra (kort strid: plundrarna förlorar ungefär hälften så mycket som vid ett anfall, men försvararna överlever delvis), Anfall (förloraren utplånas), Spana (råvaror, trupper och byggnader) och Förstärk. Förstärkningar kan kallas hem eller skickas hem. |
 | **Balans** | Varje trupp har en roll: spjutbärare är billigast försvar, yxkämpar billigast anfall bland fotfolket, bågskyttar en allroundtrupp, ryttare bär mest och rör sig snabbast, och bärsärkar ger mest anfall per råvara och per föda. Varje ny nivå på en råvarubyggnad tar längre tid att betala sig (cirka 8 timmar på nivå 1, 45 timmar på nivå 20). Rövarläger har svaga vakter men välfyllda förråd, så att plundring lönar sig redan med en mindre här. |
 | **Runstenar och säsongens mål** | Efter `STONE_DAYS` dagar (delat med hastigheten) reser sig runstenar på kartan: den stora Världsstenen i mitten och en ring av mindre stenar. Draugar vaktar dem. Stenarna erövras med jarlar som en by, men kräver ingen plats i Tingshuset, kan inte byggas på och skyddas aldrig av fridslöfte. Varje timme ger en sten ära åt ägarens fölag (Världsstenen dubbelt). Den som först når `GLORY_GOAL` ära vinner säsongen, och alla får en rapport. |
+| **Kämpe** | Varje spelare har en kämpe i huvudgården. Den tränas inte och äter inget, men får erfarenhet av fiender som faller i strider den deltar i. Varje nivå ger en poäng till Styrka (egen kraft), Anförare (+2 % anfall för hären), Sköldbärare (+2 % försvar där den står) eller Plundrare (+5 % bärförmåga). Faller den kan den väckas igen i huvudgården mot råvaror och tid. |
+| **Översikt** | Alla byar på en sida: råvaror och förråd, födobalans, byggkö, träning, trupper hemma och inkommande anfall. Egna runstenar med försvarare och hot. |
+| **Nya säsonger** | När en säsong är avgjord startar en ny värld efter `SEASON_RESET_DAYS` dagar. Konton, fölag och meddelanden finns kvar; alla får en ny huvudgård och kämpe. Segrare och topplacerade sparas i en lista över tidigare säsonger, som syns redan på startsidan. |
 | **Strid** | Anfallsstyrka mot försvarsstyrka, där palissaden ger både grundförsvar och procent. Förlusterna följer styrkekvoten. Jordkällaren gömmer råvaror från plundrare. |
 | **Fler byar** | Var femte nivå på Tingshuset **i huvudgården** ger plats för en by till (Tingshus i andra byar ger inga platser, så att erövrade byar inte kan föda en lavin av nya). Tre nybyggare grundar en ny by på en tom ruta. Platsen reserveras medan de är på väg. |
 | **Erövring** | Varje jarl som överlever ett segerrikt anfall sänker byns lojalitet med 25. Vid noll tar anfallaren över byn (om det finns en ledig plats), och en jarl stannar kvar. Byn börjar på 50 i lojalitet, så den kan inte genast tas tillbaka. Byns trupper och köpmän ute i världen går förlorade, och alla som berörs får en rapport. Lojaliteten återhämtar sig med 2 per timme, så anfallen måste komma i tät följd. Varje spelares första by är en huvudgård som inte kan erövras. Rövarläger kan också erövras. Plundring erövrar aldrig. |
@@ -64,9 +68,8 @@ npm test           # 27 tester av regler, motor och API
 Det här saknas för att prototypen ska kunna mäta sig med de stora spelen i genren:
 
 1. **Mer för fölagen:** diplomati (förbund, krig), delade rapporter och ett gemensamt forum.
-2. **Översikt över alla byar** och att kunna skicka trupper mellan dem i ett klick.
-3. **Hjältar eller jarlar** med erfarenhet och utrustning.
-4. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
-5. **Nya rundor:** när säsongen är avgjord, starta en ny värld (gärna med en hall of fame över tidigare segrare), så att nya spelare kan börja på lika villkor.
-6. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
-7. **Egen grafik** i stället för emoji.
+2. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
+3. **Äventyr för kämpen** och utrustning som den hittar.
+4. **Aviseringar** när man blir anfallen (webbpush eller e-post).
+5. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
+6. **Egen grafik** i stället för emoji.

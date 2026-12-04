@@ -20,6 +20,9 @@ const S = {
   compose: null,
   alliance: null,
   glory: null,
+  hero: null,
+  overview: null,
+  fame: null,
   rankingKind: 'players',
   refreshing: false,
   dirty: false, // the player has typed into a form since the last render
@@ -31,7 +34,7 @@ const BUILDING_ICON = {
   hall: '🛖', lumber: '🪓', quarry: '⛏️', mine: '⚒️', farm: '🌾', storehouse: '📦', cellar: '🕳️',
   wall: '🛡️', yard: '🎯', smithy: '🔨', stable: '🐎', market: '⚖️', thing: '🏛️',
 };
-const UNIT_ICON = { spear: '🔱', axe: '🪓', archer: '🏹', scout: '👁️', rider: '🐎', berserker: '🐻', settler: '🧺', jarl: '👑' };
+const UNIT_ICON = { spear: '🔱', axe: '🪓', archer: '🏹', scout: '👁️', rider: '🐎', berserker: '🐻', settler: '🧺', hero: '🗡️', jarl: '👑' };
 const KIND_NAME = {
   attack: 'Anfall', raid: 'Plundring', scout: 'Spaning', reinforce: 'Förstärkning',
   return: 'Hemfärd', trade: 'Köpmän', trade_return: 'Köpmän på väg hem', settle: 'Nybyggare',
@@ -163,6 +166,8 @@ async function refresh(force = false) {
     if (S.tab === 'reports' && !S.report) await loadReports();
     if (S.tab === 'alliance') await loadAlliance();
     if (S.tab === 'stones') await loadGlory();
+    if (S.tab === 'troops') await loadHero();
+    if (S.tab === 'overview') await loadOverview();
     if (force || !S.dirty) renderGame();
   } catch (e) {
     if (e.status === 404 && S.me) {
@@ -238,7 +243,8 @@ function renderLogin() {
           h('h2', {}, 'Logga in'),
           h('label', {}, 'Namn', logName),
           h('label', {}, 'Lösenord', logPass),
-          h('button', {}, 'Logga in')))));
+          h('button', {}, 'Logga in'))),
+      renderFame(S.fame)));
 }
 
 // --- Rendering: game shell ----------------------------------------------------------------------
@@ -248,7 +254,7 @@ function renderGame() {
   const v = S.v;
   if (!v) return;
   const tabs = [
-    ['village', 'Byn'], ['troops', 'Trupper'], ['map', 'Karta'],
+    ['village', 'Byn'], ['overview', 'Översikt'], ['troops', 'Trupper'], ['map', 'Karta'],
     ['reports', `Rapporter${S.me.unreadReports ? ` (${S.me.unreadReports})` : ''}`],
     ['messages', `Meddelanden${S.me.unreadMessages ? ` (${S.me.unreadMessages})` : ''}`],
     ['alliance', `Fölag${S.me.allianceInvites && !S.me.alliance ? ` (${S.me.allianceInvites})` : ''}`],
@@ -300,6 +306,8 @@ async function switchTab(tab) {
   if (tab === 'messages') { S.message = null; await loadMessages().catch((e) => toast(e.message, true)); }
   if (tab === 'alliance') await loadAlliance().catch((e) => toast(e.message, true));
   if (tab === 'stones') await loadGlory().catch((e) => toast(e.message, true));
+  if (tab === 'troops') await loadHero().catch((e) => toast(e.message, true));
+  if (tab === 'overview') await loadOverview().catch((e) => toast(e.message, true));
   renderGame();
 }
 
@@ -312,6 +320,7 @@ function renderTab() {
     case 'messages': return renderMessages();
     case 'alliance': return renderAlliance();
     case 'stones': return renderGlory();
+    case 'overview': return renderOverview();
     default: return renderVillage();
   }
 }
@@ -426,6 +435,7 @@ function renderQuests() {
     ['Bygg ut förrådet till nivå 3', lvl.storehouse >= 3],
     ['Bygg en övningsplats och träna några krigare', lvl.yard >= 1 && S.v.units.some((u) => u.type !== 'settler' && u.home > 0)],
     ['Bygg en palissad som skydd', lvl.wall >= 1],
+    ['Skicka kämpen med i en strid så att den får erfarenhet (fliken Trupper)', (S.hero?.xp ?? 0) > 0 || lvl.wall >= 5],
     ['Spana på ett rövarläger (⛺ på kartan) och plundra det', home('scout') > 0 || lvl.wall >= 3],
     ['Bygg en marknad och handla med grannar', lvl.market >= 1],
     ['Bygg Tingshuset till nivå 5 på huvudgården: då får du grunda en ny by', S.v.slots.allowed > 1],
@@ -443,7 +453,7 @@ function renderQuests() {
 
 function renderTroops() {
   const v = S.v;
-  const rows = v.units.map((u) => {
+  const rows = v.units.filter((u) => u.type !== 'hero').map((u) => {
     const input = h('input', { type: 'number', min: 1, step: 1, value: 1, class: 'num', 'aria-label': `Antal ${u.name.toLowerCase()}` });
     const max = Math.floor(Math.min(...S.rules.resources.map(({ key }) => currentRes(key) / u.cost[key])));
     const locked = u.missing.length > 0;
@@ -468,6 +478,7 @@ function renderTroops() {
   });
 
   return [
+    renderHero(),
     h('section', { class: 'panel' },
       h('h2', {}, 'Trupper'),
       h('p', { class: 'muted small' }, 'Anfall ⚔️ · Försvar 🛡️ · Fart 🏃 (rutor/h före hastighet) · Bär 🎒 · Äter 🌾 föda/h'),
@@ -479,7 +490,7 @@ function renderTroops() {
         h('h2', {}, 'Träning'),
         h('table', { class: 'list' }, h('tbody', {}, v.trainQueue.map((j) =>
           h('tr', {},
-            h('td', {}, UNIT_ICON[j.type], ' ', j.remaining, ' × ', j.name),
+            h('td', {}, UNIT_ICON[j.type], ' ', j.type === 'hero' ? 'Kämpen väcks' : `${j.remaining} × ${j.name}`),
             h('td', {}, 'nästa om ', countdown(j.nextAt)),
             h('td', { class: 'right' }, 'klart om ', countdown(j.endsAt)))))))
       : null,
@@ -773,8 +784,16 @@ function renderReport(r) {
         pending ? h('button', { class: 'link', onclick: () => switchTab('alliance') }, 'Svara under Fölag')
           : h('span', { class: 'muted' }, member ? 'Du är med i fölaget.' : 'Inbjudan gäller inte längre.')));
     }
+  } else if (r.kind === 'hero') {
+    parts.push(b.fell
+      ? h('p', {}, `Din kämpe (nivå ${b.level}) föll vid ${placeName(b.where)}. Väck den igen i huvudgården under fliken Trupper.`)
+      : h('p', {}, `Din kämpe är nu på nivå ${b.level} och har ${b.gained} ${b.gained === 1 ? 'ny poäng' : 'nya poäng'} att fördela. `,
+        h('button', { class: 'link', onclick: () => switchTab('troops') }, 'Till kämpen')));
   } else if (r.kind === 'glory') {
-    if (b.risen) {
+    if (b.newSeason) {
+      parts.push(h('p', {}, `Säsong ${b.newSeason} har börjat i en ny värld. Du har fått en ny huvudgård och en ny kämpe. Konto, fölag och meddelanden finns kvar.`),
+        b.previous ? h('p', { class: 'muted' }, `Förra säsongen vanns av ${winnerName(b.previous)}.`) : null);
+    } else if (b.risen) {
       parts.push(h('p', {}, `Runstenar har rest sig på kartan, vaktade av draugar. Den som håller en sten ristar runor och samlar ära åt sitt fölag. Först till ${fmtNum(b.goal)} ära vinner säsongen.`),
         h('ul', {}, b.stones.map((st) => h('li', {}, `${st.big ? '★ ' : ''}${st.name} (${st.x}|${st.y})`))),
         h('button', { class: 'link', onclick: () => switchTab('stones') }, 'Till runstenarna'));
@@ -966,6 +985,88 @@ function renderAlliance() {
       a.pending.length ? h('p', { class: 'muted small' }, 'Väntar på svar: ', a.pending.join(', ')) : null)];
 }
 
+// --- Champion -----------------------------------------------------------------------------------
+
+async function loadHero() {
+  S.hero = await api('GET', '/api/hero');
+}
+
+function renderHero() {
+  const k = S.hero;
+  if (!k) return null;
+  const progress = k.nextXp
+    ? [h('progress', { max: k.nextXp - k.levelXp, value: k.xp - k.levelXp }), ` ${fmtNum(k.xp)} / ${fmtNum(k.nextXp)} erfarenhet`]
+    : [`${fmtNum(k.xp)} erfarenhet (högsta nivå)`];
+  let status;
+  if (k.reviving) status = h('p', {}, 'Kämpen väcks i ', placeName(k.home), '. Klar om ', countdown(k.reviving.endsAt), '.');
+  else if (!k.alive) {
+    status = h('div', {},
+      h('p', { class: 'loss' }, 'Kämpen har fallit.'),
+      h('p', {}, 'Väck den i ', placeName(k.home), ': ', costRow(k.revive.cost), ' ⏳ ', fmtDur(k.revive.time), ' '),
+      h('button', { class: 'primary', onclick: () => act('POST', '/api/hero/revive', {}, 'Kämpen väcks.').then(() => loadHero()).then(renderGame) }, 'Väck kämpen'));
+  } else if (k.moving) status = h('p', {}, `${KIND_NAME[k.moving.kind]} ${k.moving.direction === 'in' ? 'från' : 'till'} `, placeName(k.moving.kind === 'return' ? k.moving.from : k.moving.to), ', framme om ', countdown(k.moving.arrivesAt), '.');
+  else status = h('p', {}, 'Står i ', placeName(k.where), k.where?.id === k.home.id ? '' : ' som förstärkning', '. Välj Kämpe bland trupperna när du skickar en här.');
+  const skills = Object.entries(k.skills).map(([key, sk]) => h('div', { class: 'skill' },
+    h('div', {}, h('strong', {}, sk.name, ' ', k.points[key], '/', sk.max), h('div', { class: 'muted small' }, sk.desc)),
+    k.free > 0 && k.points[key] < sk.max
+      ? h('button', { class: 'primary', 'aria-label': `Höj ${sk.name}`, onclick: async () => { if (await act('POST', '/api/hero/skill', { skill: key })) { await loadHero(); renderGame(); } } }, '+')
+      : null));
+  return h('section', { class: 'panel champion' },
+    h('div', { class: 'report-nav' },
+      h('h2', {}, UNIT_ICON.hero, ' ', k.name, ` · nivå ${k.level}`),
+      h('span', { class: 'muted' }, `⚔️${fmtNum(k.atk)} 🛡️${fmtNum(k.def)} 🏃${k.speed}`)),
+    h('p', {}, progress),
+    status,
+    k.free > 0 ? h('p', { class: 'win' }, `${k.free} ${k.free === 1 ? 'poäng' : 'poäng'} att fördela.`) : null,
+    h('div', { class: 'skills' }, skills),
+    h('p', { class: 'muted small' }, 'Kämpen får erfarenhet av fiender som faller i strider den deltar i, och en ny poäng per nivå. Den äter ingenting. Faller den, kan den väckas igen i huvudgården.'));
+}
+
+// --- Overview -----------------------------------------------------------------------------------
+
+async function loadOverview() {
+  S.overview = await api('GET', '/api/overview');
+}
+
+function renderOverview() {
+  const o = S.overview;
+  if (!o) return h('p', {}, 'Laddar…');
+  const go = (id) => () => { S.vid = id; S.tab = 'village'; S.renaming = false; refresh(true); };
+  return [
+    h('section', { class: 'panel' },
+      h('h2', {}, `Dina byar (${o.villages.length})`),
+      h('table', { class: 'list overview' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'By'), h('th', {}, 'Råvaror'), h('th', {}, 'Bygger'), h('th', {}, 'Tränar'), h('th', {}, 'Trupper hemma'), h('th', {}, 'Hot'))),
+        h('tbody', {}, o.villages.map((v) => h('tr', { class: 'clickable', onclick: go(v.id) },
+          h('td', {}, h('strong', {}, v.capital ? '★ ' : '', v.name), h('div', { class: 'muted small' }, `(${v.x}|${v.y})${v.capital ? '' : ` · lojalitet ${v.loyalty} %`}`)),
+          h('td', {}, h('span', { class: 'cost' }, S.rules.resources.map(({ key }) => h('span', { class: v.resources[key] >= v.capacity * 0.95 ? 'lack' : '', title: `${fmtNum(v.rates[key])}/h` }, RES_ICON[key], ' ', fmtNum(v.resources[key])))),
+            h('div', { class: v.rates.food < 0 ? 'small loss' : 'muted small' }, `förråd ${fmtNum(v.capacity)} · föda ${v.rates.food >= 0 ? '+' : ''}${fmtNum(v.rates.food)}/h`)),
+          h('td', {}, v.build.length ? [v.build[0].name, ' ', v.build[0].level, ' · ', countdown(v.build[0].endsAt), v.build.length > 1 ? h('div', { class: 'muted small' }, `+${v.build.length - 1} i kö`) : null] : h('span', { class: 'muted' }, '–')),
+          h('td', {}, v.training.length ? v.training.map((j) => h('div', {}, UNIT_ICON[j.type], ' ', j.remaining, ' · ', countdown(j.endsAt))) : h('span', { class: 'muted' }, '–')),
+          h('td', {}, unitList(v.units)),
+          h('td', {}, v.incoming.count ? h('span', { class: 'loss' }, `⚔️ ${v.incoming.count} · `, countdown(v.incoming.first)) : h('span', { class: 'muted' }, '–'))))))),
+    o.stones.length
+      ? h('section', { class: 'panel' },
+        h('h2', {}, 'ᛟ Dina runstenar'),
+        h('table', { class: 'list' }, h('tbody', {}, o.stones.map((st) => h('tr', {},
+          h('td', {}, h('button', { class: 'link', onclick: toMap(st.x, st.y) }, `${st.name} (${st.x}|${st.y})`)),
+          h('td', {}, 'Försvar: ', unitList(st.defenders)),
+          h('td', {}, st.incoming ? h('span', { class: 'loss' }, `⚔️ ${st.incoming} på väg`) : h('span', { class: 'muted' }, 'lugnt')))))))
+      : null,
+  ];
+}
+
+function renderFame(list) {
+  if (!list?.length) return null;
+  return h('section', { class: 'panel fame' },
+    h('h2', {}, '🏆 Tidigare säsonger'),
+    h('table', { class: 'list' }, h('tbody', {}, list.map((f) => h('tr', {},
+      h('td', {}, `Säsong ${f.season}`),
+      h('td', {}, h('strong', {}, winnerName(f.winner))),
+      h('td', { class: 'muted small' }, f.standings.slice(1, 4).map((x) => `${x.kind === 'alliance' ? `${x.name} [${x.tag}]` : x.name} ${fmtNum(x.glory)}`).join(' · ')),
+      h('td', { class: 'right muted' }, new Date(f.endedAt).toLocaleDateString('sv-SE')))))));
+}
+
 // --- Rune stones --------------------------------------------------------------------------------
 
 const winnerName = (w) => (w.kind === 'alliance' ? `${w.name} [${w.tag}]` : w.name);
@@ -984,15 +1085,17 @@ function renderGlory() {
     `Så länge du håller den samlar ditt fölag ära varje timme, och den som först når ${fmtNum(g.goal)} ära vinner säsongen. `,
     'Andra kan ta stenen ifrån dig, så skicka förstärkning dit.');
   if (!g.risen) {
-    return h('section', { class: 'panel' }, h('h2', {}, 'ᛟ Runstenarna'), intro,
+    return [h('section', { class: 'panel' }, h('h2', {}, `ᛟ Runstenarna · säsong ${g.season}`), intro,
       g.riseAt ? h('p', {}, 'Runstenarna reser sig om ', countdown(g.riseAt), '.') : h('p', {}, 'Den här världen har inga runstenar.'),
-      h('p', { class: 'muted small' }, 'Varje sten vaktas av ungefär ', unitList(g.guards), ' bakom en vall av nivå 10. Draugarna samlar sig långsamt igen efter ett anfall.'));
+      h('p', { class: 'muted small' }, 'Varje sten vaktas av ungefär ', unitList(g.guards), ' bakom en vall av nivå 10. Draugarna samlar sig långsamt igen efter ett anfall.')),
+    renderFame(g.hallOfFame)];
   }
   return [
     g.winner ? h('section', { class: 'panel winner' }, h('h2', {}, '🏆 Säsongen är avgjord'),
-      h('p', {}, `${winnerName(g.winner)} nådde först ${fmtNum(g.goal)} ära, ${fmtTime(g.winner.at)}.`)) : null,
+      h('p', {}, `${winnerName(g.winner)} nådde först ${fmtNum(g.goal)} ära, ${fmtTime(g.winner.at)}.`),
+      g.resetAt ? h('p', {}, 'En ny värld och säsong ', g.season + 1, ' börjar om ', countdown(g.resetAt), '. Konton, fölag och meddelanden finns kvar.') : null) : null,
     h('section', { class: 'panel' },
-      h('h2', {}, 'Ära'), intro,
+      h('h2', {}, `Ära · säsong ${g.season}`), intro,
       g.standings.length
         ? h('table', { class: 'list' },
           h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Fölag eller hövding'), h('th', {}, `Ära (mål ${fmtNum(g.goal)})`), h('th', { class: 'right' }, 'Per timme'))),
@@ -1012,6 +1115,7 @@ function renderGlory() {
           h('td', {}, st.owner ? `${st.owner}${st.alliance ? ` [${st.alliance}]` : ''}` : h('span', { class: 'muted' }, 'draugarna')),
           h('td', { class: 'right' }, fmtNum(st.glory * g.speed)))))),
       h('p', { class: 'muted small' }, 'Ostyrda stenar vaktas fullt utvilade av ungefär ', unitList(g.guards), ' bakom en vall av nivå 10.')),
+    renderFame(g.hallOfFame),
   ];
 }
 
@@ -1085,6 +1189,7 @@ function render() {
 async function start() {
   S.rules = S.rules || (await api('GET', '/api/rules'));
   await loadMe();
+  if (!S.me) S.fame = (await api('GET', '/api/halloffame').catch(() => ({ seasons: [] }))).seasons;
   if (S.me) await refresh(true);
   render();
 }

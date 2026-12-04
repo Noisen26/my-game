@@ -175,7 +175,7 @@ test('a raid on another player brings loot home and writes reports', () => {
   assert.equal(body.attackerWins, true);
   const looted = Object.values(body.loot).reduce((x, y) => x + y, 0);
   assert.ok(looted > 0);
-  assert.equal(game.reports(d.userId).length, 1);
+  assert.equal(game.reports(d.userId).filter((r) => r.kind === 'battle').length, 1);
 
   const before = game.villageState(a.userId, a.villageId).resources.wood;
   advance(HOUR * 100);

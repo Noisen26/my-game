@@ -105,3 +105,40 @@ test('a stone held by a protected player can still be attacked, and a player wit
   assert.throws(() => game.sendTroops(b.userId, b.villageId, { x: home.x, y: home.y, kind: 'raid', units: { axe: 10 } }), /fridslöfte/);
   game.sendTroops(b.userId, b.villageId, { x: big.x, y: big.y, kind: 'raid', units: { axe: 10 } });
 });
+
+test('after the winner\'s days of glory a new season starts: hall of fame, fresh villages, accounts kept', () => {
+  let t = Date.UTC(2026, 0, 1);
+  const game = createGame({ db: openDb(':memory:'), speed: 1, mapRadius: 15, protectionHours: 0, stoneDays: 1, gloryGoal: 5, resetDays: 1, clock: () => t });
+  game.ensureWorld();
+  const advance = (ms) => { t += ms; game.processDue(); };
+  const a = player(game, 'Segrare');
+  const b = player(game, 'Tvåa');
+  game.createAlliance(a.userId, { name: 'Vinnarna', tag: 'VIN' });
+  setLevel(game, b.villageId, 'farm', 9);
+  advance(HOUR * 25);
+  const [big] = stones(game);
+  takeStone(game, advance, a, big);
+  advance(HOUR * 3);
+  const won = game.gloryView();
+  assert.ok(won.winner);
+  assert.ok(won.resetAt > t);
+  assert.equal(game.me(a.userId).season.number, 1);
+
+  advance(HOUR * 25);
+  const fame = game.hallOfFame();
+  assert.equal(fame.length, 1);
+  assert.equal(fame[0].season, 1);
+  assert.equal(fame[0].winner.tag, 'VIN');
+  const me = game.me(b.userId);
+  assert.equal(me.season.number, 2);
+  assert.equal(me.season.winner, null);
+  assert.equal(me.villages.length, 1);
+  assert.equal(game._internal.levelsOf(me.villages[0].id).farm, 1, 'buildings start over');
+  assert.equal(game.allianceView(a.userId).alliance.tag, 'VIN', 'alliances stay');
+  assert.equal(stones(game).length, 0, 'the stones sleep until their time comes again');
+  assert.equal(game.heroView(a.userId).level, 0);
+  assert.ok(game.reports(b.userId).some((r) => /Säsong 2/.test(r.title)));
+  // The new season runs its own course.
+  advance(HOUR * 25);
+  assert.equal(stones(game).length, 7);
+});

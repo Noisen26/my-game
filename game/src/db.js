@@ -160,6 +160,22 @@ export function openDb(file) {
   addColumn('villages', 'stone_big', 'INTEGER NOT NULL DEFAULT 0');
   addColumn('users', 'glory', 'REAL NOT NULL DEFAULT 0');
   addColumn('alliances', 'glory', 'REAL NOT NULL DEFAULT 0');
+  // The champion: one per player. home_id is the village it belongs to (the capital).
+  db.exec(`CREATE TABLE IF NOT EXISTS heroes (
+             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+             home_id INTEGER NOT NULL,
+             xp REAL NOT NULL DEFAULT 0,
+             points TEXT NOT NULL DEFAULT '{}',
+             alive INTEGER NOT NULL DEFAULT 1
+           );
+           -- Winners of earlier seasons.
+           CREATE TABLE IF NOT EXISTS hall_of_fame (
+             season INTEGER PRIMARY KEY,
+             started_at INTEGER NOT NULL,
+             ended_at INTEGER NOT NULL,
+             winner TEXT NOT NULL,
+             standings TEXT NOT NULL DEFAULT '[]'
+           );`);
   db.exec(`CREATE INDEX IF NOT EXISTS movements_home ON movements(home_id, kind);
            CREATE INDEX IF NOT EXISTS alliance_invites_user ON alliance_invites(user_id);
            CREATE INDEX IF NOT EXISTS users_alliance ON users(alliance_id);`);

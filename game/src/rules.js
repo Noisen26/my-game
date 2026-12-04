@@ -121,6 +121,12 @@ export const UNITS = {
     cost: [400, 450, 400, 350], time: 3600, req: { thing: 1 },
     desc: 'Tre nybyggare kan grunda en ny by på en tom ruta. Kräver en ledig plats (Tingshuset på huvudgården).',
   },
+  // The player's champion: one per player, never trained, grows with experience (see HERO).
+  hero: {
+    name: 'Kämpe', at: null, atk: 80, def: 80, speed: 7, carry: 100, upkeep: 0,
+    cost: [0, 0, 0, 0], time: 0, req: {},
+    desc: 'Din egen kämpe. Får erfarenhet i strid och leder hären med sina färdigheter.',
+  },
   jarl: {
     name: 'Jarl', at: 'thing', atk: 40, def: 40, speed: 4, carry: 0, upkeep: 4,
     cost: [1500, 1200, 1500, 1000], time: 7200, req: { thing: 5 },
@@ -163,6 +169,38 @@ export function cleanPlayerText(value, { multiline = false } = {}) {
 export const LATIN_NAME = /^[\p{Script=Latin}\p{Nd}_\- ']+$/u;
 
 export const UNIT_ORDER = Object.keys(UNITS);
+/** Units that can be trained (the champion cannot). */
+export const TRAINABLE = UNIT_ORDER.filter((u) => UNITS[u].at);
+
+// --- The champion (kämpe) ----------------------------------------------------------------------
+export const HERO = {
+  maxLevel: 30,
+  skills: {
+    strength: { name: 'Styrka', max: 30, desc: '+40 anfall och försvar för kämpen själv per poäng.' },
+    leader: { name: 'Anförare', max: 10, desc: '+2 % anfall för hela hären kämpen följer med, per poäng.' },
+    shield: { name: 'Sköldbärare', max: 10, desc: '+2 % försvar för alla försvarare i byn där kämpen står, per poäng.' },
+    looter: { name: 'Plundrare', max: 10, desc: '+5 % bärförmåga för hären kämpen följer med, per poäng.' },
+  },
+  strengthPerPoint: 40,
+  leaderPerPoint: 0.02,
+  shieldPerPoint: 0.02,
+  looterPerPoint: 0.05,
+};
+
+/** Experience needed to reach `level` (level 0 needs none). */
+export const heroXpFor = (level) => 100 * level * (level + 1) / 2;
+
+export function heroLevel(xp) {
+  let level = 0;
+  while (level < HERO.maxLevel && xp >= heroXpFor(level + 1)) level++;
+  return level;
+}
+
+/** Resources and time (ms at speed 1) to raise a fallen champion. */
+export function heroRevival(level) {
+  const each = 250 * (level + 1);
+  return { cost: { wood: each, stone: each, iron: each, food: each }, time: (3600 + 1200 * level) * 1000 };
+}
 
 export const START_BUILDINGS = { hall: 1, lumber: 1, quarry: 1, mine: 1, farm: 1, storehouse: 1 };
 export const START_RESOURCES = 600;
@@ -259,6 +297,7 @@ export function carryCapacity(units, clan) {
 }
 
 export function upkeep(units) {
+  // Unknown keys are ignored.
   return Object.entries(units).reduce((s, [t, n]) => s + (UNITS[t]?.upkeep ?? 0) * n, 0);
 }
 
@@ -272,12 +311,13 @@ export function upkeep(units) {
  *         Raiders grab what they can and leave, so they lose about half as much as in an attack,
  *         but they never wipe out the defenders and never conquer.
  */
-export function battle({ attackers, defenders, wallLevel = 0, defenderClan, mode }) {
-  const atk = attackers.reduce((s, st) => s + UNITS[st.type].atk * st.count * (CLANS[st.clan]?.atk ?? 1), 0);
+export function battle({ attackers, defenders, wallLevel = 0, defenderClan, mode, attackBonus = 0, defenseBonus = 0 }) {
+  // A stack may carry extra per-unit strength (the champion's Styrka).
+  const atk = attackers.reduce((s, st) => s + (UNITS[st.type].atk + (st.extra ?? 0)) * st.count * (CLANS[st.clan]?.atk ?? 1), 0) * (1 + attackBonus);
   const wall = wallBonus(wallLevel, defenderClan);
-  const unitDef = defenders.reduce((s, st) => s + UNITS[st.type].def * st.count * (CLANS[st.clan]?.def ?? 1), 0);
+  const unitDef = defenders.reduce((s, st) => s + (UNITS[st.type].def + (st.extra ?? 0)) * st.count * (CLANS[st.clan]?.def ?? 1), 0);
   // Every village has a few armed farmers even without troops.
-  const def = (unitDef + wall.flat + 10) * wall.multiplier;
+  const def = (unitDef + wall.flat + 10) * wall.multiplier * (1 + defenseBonus);
 
   const attackerWins = atk > def;
   const strong = Math.max(atk, def);

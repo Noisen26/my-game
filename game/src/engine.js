@@ -10,7 +10,7 @@ import {
   hiddenByCellar, unitCost, trainTime, missingRequirements, renown, distance, armySpeed, travelTime,
   carryCapacity, upkeep, battle, wallBonus, applyLosses, plunder, terrainAt, campLevelAt, BUILDING_ORDER, UNIT_ORDER,
   SETTLERS_NEEDED, LOYALTY_PER_JARL, LOYALTY_REGEN, LOYALTY_AFTER_CONQUEST, expansionSlots, ALLIANCE_MAX_MEMBERS,
-  has, genitive, cleanPlayerText, LATIN_NAME, STONE, stoneSites,
+  has, genitive, cleanPlayerText, LATIN_NAME, STONE, stoneSites, HERO, heroXpFor, heroLevel, heroRevival,
 } from './rules.js';
 
 export class GameError extends Error {
@@ -34,7 +34,7 @@ const sumUnits = (a, b) => {
   return out;
 };
 
-export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, stoneDays = 14, gloryGoal = 1000, clock = () => Date.now() }) {
+export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, stoneDays = 14, gloryGoal = 1000, resetDays = 3, clock = () => Date.now() }) {
   const q = (sql) => db.prepare(sql);
   const parse = (s) => JSON.parse(s || '{}');
   const scaled = (ms) => Math.max(1000, Math.round(ms / speed));
@@ -149,7 +149,9 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     let excess = upkeepOf(v.id) - foodPerHour;
     if (excess <= 0) return;
     const lost = {};
+    // Units that eat nothing (the champion) never desert.
     const stacks = q('SELECT * FROM units WHERE home_id = ?').all(v.id)
+      .filter((s) => (UNITS[s.type]?.upkeep ?? 0) > 0)
       .sort((a, b) => UNITS[b.type].upkeep - UNITS[a.type].upkeep);
     for (const s of stacks) {
       if (excess <= 0) break;
@@ -164,7 +166,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       for (const m of moving) {
         if (excess <= 0) break;
         const units = parse(m.units);
-        for (const type of Object.keys(units).filter((k) => has(UNITS, k)).sort((a, b) => UNITS[b].upkeep - UNITS[a].upkeep)) {
+        for (const type of Object.keys(units).filter((k) => has(UNITS, k) && UNITS[k].upkeep > 0).sort((a, b) => UNITS[b].upkeep - UNITS[a].upkeep)) {
           if (excess <= 0) break;
           const each = UNITS[type].upkeep;
           const n = Math.min(units[type], Math.ceil(excess / each));
@@ -321,12 +323,60 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   }
   const stoneRate = (s) => (s.stone_big ? STONE.bigGloryPerHour : STONE.gloryPerHour);
 
-  /** Bring the season up to time t: raise the stones when their time has come, then hand out glory. */
+  const resetAt = (s) => (s.winner ? s.winner.at + Math.round((resetDays * 86400_000) / speed) : null);
+
+  /**
+   * Bring the season up to time t: raise the stones when their time has come, hand out glory, and
+   * once a winner has had their days of glory, start a fresh world. Returns true after a reset.
+   */
   function advanceSeason(t) {
     const s = seasonState();
-    if (s.riseAt == null) return;
+    if (s.riseAt == null) return false;
     if (!s.risen && t >= s.riseAt) raiseStones(s.riseAt);
     if (s.risen && !s.winner) accrueGlory(t);
+    if (s.winner && t >= resetAt(s)) {
+      resetWorld(resetAt(s));
+      return true;
+    }
+    return false;
+  }
+
+  /** The season is over: remember it in the hall of fame and give every player a fresh start. */
+  function resetWorld(t) {
+    const s = seasonState();
+    const number = metaGet('season') ?? 1;
+    const world = metaGet('world');
+    const standings = [
+      ...q('SELECT name, tag, glory FROM alliances WHERE glory > 0').all().map((a) => ({ kind: 'alliance', name: a.name, tag: a.tag, glory: Math.floor(a.glory) })),
+      ...q('SELECT name, glory FROM users WHERE glory > 0 AND alliance_id IS NULL').all().map((u) => ({ kind: 'player', name: u.name, glory: Math.floor(u.glory) })),
+    ].sort((a, b) => b.glory - a.glory).slice(0, 5);
+    q('INSERT OR REPLACE INTO hall_of_fame (season, started_at, ended_at, winner, standings) VALUES (?, ?, ?, ?, ?)')
+      .run(number, world?.created ?? t, s.winner.at, JSON.stringify(s.winner), JSON.stringify(standings));
+
+    // Accounts, alliances and messages stay; the world itself starts over.
+    db.exec(`DELETE FROM movements; DELETE FROM build_queue; DELETE FROM train_queue; DELETE FROM units;
+             DELETE FROM buildings; DELETE FROM heroes; DELETE FROM villages;`);
+    q("DELETE FROM meta WHERE key IN ('world', 'stones', 'glory_at', 'winner')").run();
+    q('UPDATE alliances SET glory = 0').run();
+    q('UPDATE users SET glory = 0, protected_until = ?').run(t + Math.round((protectionHours * 3600_000) / speed));
+    metaSet('season', number + 1);
+    season = null;
+    rankingCache = null;
+    createWorld(t);
+    const users = q('SELECT * FROM users ORDER BY id').all();
+    for (const u of users) {
+      createVillageFor(u, `${genitive(u.name)} gård`, null, t, true);
+      ensureHero(u.id);
+    }
+    for (const u of users) {
+      report(u.id, t, 'glory', `Säsong ${number + 1} har börjat`, { newSeason: number + 1, previous: s.winner });
+    }
+  }
+
+  function hallOfFame() {
+    return q('SELECT * FROM hall_of_fame ORDER BY season DESC LIMIT 50').all().map((r) => ({
+      season: r.season, startedAt: r.started_at, endedAt: r.ended_at, winner: parse(r.winner), standings: JSON.parse(r.standings),
+    }));
   }
 
   function raiseStones(t) {
@@ -392,7 +442,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       let handled = 0;
       for (let ev = nextEvent(now); ev; ev = nextEvent(now)) {
         // Glory is counted up to the moment of each event, so a stone changing hands is paid out fairly.
-        advanceSeason(ev.t);
+        // A new season wipes the old world, events included: look again.
+        if (advanceSeason(ev.t)) continue;
         if (ev.kind === 'build') finishBuilding(ev.id);
         else if (ev.kind === 'train') finishTraining(ev.id, now);
         else arrive(ev.id);
@@ -418,6 +469,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const n = Math.min(job.remaining, Math.floor((until - job.next_at) / job.each_ms) + 1);
     settle(job.village_id, job.next_at);
     addUnits(job.village_id, job.village_id, { [job.type]: n });
+    if (job.type === 'hero') q('UPDATE heroes SET alive = 1 WHERE home_id = ?').run(job.village_id);
     if (n >= job.remaining) q('DELETE FROM train_queue WHERE id = ?').run(id);
     else q('UPDATE train_queue SET remaining = ?, next_at = ? WHERE id = ?').run(job.remaining - n, job.next_at + n * job.each_ms, id);
   }
@@ -586,12 +638,26 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       }
     }
 
+    // Champions: the attacker's (if it came along) and any standing among the defenders.
+    const attHero = units.hero ? getHero(home.user_id) : null;
+    const attPts = heroPoints(attHero);
+    const defPts = new Map();
+    for (const s of stacks.filter((st) => st.type === 'hero')) defPts.set(s.home_id, heroPoints(getHero(getVillage(s.home_id)?.user_id)));
+    const defenseBonus = [...defPts.values()].reduce((sum, p) => sum + p.shield * HERO.shieldPerPoint, 0);
+
     const result = battle({
-      attackers: Object.entries(units).map(([type, count]) => ({ type, count, clan: attackerClan })),
-      defenders: stacks.map((s) => ({ type: s.type, count: s.count, clan: homes.get(s.home_id) })),
+      attackers: Object.entries(units).map(([type, count]) => ({
+        type, count, clan: attackerClan, extra: type === 'hero' ? attPts.strength * HERO.strengthPerPoint : 0,
+      })),
+      defenders: stacks.map((s) => ({
+        type: s.type, count: s.count, clan: homes.get(s.home_id),
+        extra: s.type === 'hero' ? (defPts.get(s.home_id)?.strength ?? 0) * HERO.strengthPerPoint : 0,
+      })),
       wallLevel: target.is_stone ? STONE.wall : levels.wall,
       defenderClan,
       mode: m.kind,
+      attackBonus: attHero ? attPts.leader * HERO.leaderPerPoint : 0,
+      defenseBonus,
     });
 
     const att = applyLosses(units, result.attackerLoss);
@@ -611,7 +677,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       const v = getVillage(target.id);
       const hidden = hiddenByCellar(levels.cellar);
       const available = Object.fromEntries(RESOURCES.map((r) => [r, Math.max(0, v[r] - hidden)]));
-      loot = plunder(available, carryCapacity(att.survivors, attackerClan));
+      const looter = att.survivors.hero ? attPts.looter * HERO.looterPerPoint : 0;
+      loot = plunder(available, Math.floor(carryCapacity(att.survivors, attackerClan) * (1 + looter)));
       q('UPDATE villages SET wood = wood - ?, stone = stone - ?, iron = iron - ?, food = food - ? WHERE id = ?')
         .run(loot.wood, loot.stone, loot.iron, loot.food, target.id);
     }
@@ -620,6 +687,18 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       : null;
     if (conquest?.taken) att.survivors.jarl -= 1; // one jarl stays behind to rule the village
     returnArmy(target.id, home, att.survivors, loot, t);
+
+    // Champions learn from every fight they survive; one that falls must be raised again.
+    if (units.hero) {
+      if (att.survivors.hero) heroGainXp(home.user_id, upkeep(defLost), t);
+      else heroFell(home.user_id, t, target);
+    }
+    for (const s of stacks.filter((st) => st.type === 'hero')) {
+      const owner = getVillage(s.home_id)?.user_id;
+      if (!owner) continue;
+      if (defLost.hero && result.defenderLoss >= 0.5) heroFell(owner, t, target);
+      else heroGainXp(owner, upkeep(att.lost), t);
+    }
 
     const body = {
       conquest,
@@ -768,7 +847,14 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   function ensureWorld() {
     return tx(() => {
       if (q("SELECT value FROM meta WHERE key = 'world'").get()) return false;
-      const t = clock();
+      createWorld(clock());
+      return true;
+    });
+  }
+
+  /** Camps on the whole map, and the world's birth time (the season clock starts here). */
+  function createWorld(t) {
+    {
       const insertV = q('INSERT INTO villages (user_id, name, x, y, wood, stone, iron, food, updated_at, npc_level) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       const insertB = q('INSERT INTO buildings (village_id, type, level) VALUES (?, ?, ?)');
       for (let x = -mapRadius; x <= mapRadius; x++) {
@@ -783,8 +869,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         }
       }
       q("INSERT INTO meta (key, value) VALUES ('world', ?)").run(JSON.stringify({ created: t, radius: mapRadius }));
-      return true;
-    });
+    }
   }
 
   function findHomeTile() {
@@ -825,6 +910,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         .run(name, passHash, clan, t, until).lastInsertRowid);
       const user = getUser(id);
       const vid = createVillageFor(user, `${genitive(name)} gård`, null, t, true);
+      ensureHero(id);
       return { userId: id, villageId: vid };
     });
   }
@@ -886,7 +972,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   });
 
   const train = command((userId, vid, type, count) => {
-    if (!has(UNITS, type)) throw new GameError('Okänd trupp.');
+    if (!has(UNITS, type) || !UNITS[type].at) throw new GameError('Okänd trupp.');
     const u = UNITS[type];
     count = Math.floor(Number(count));
     if (!(count >= 1 && count <= 100_000)) throw new GameError('Ange ett antal.');
@@ -1209,6 +1295,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     processDue(clock());
     const u = getUser(userId);
     if (!u) return null;
+    tx(() => ensureHero(userId));
     const villages = q('SELECT id, name, x, y, is_capital AS capital FROM villages WHERE user_id = ? AND is_stone = 0 ORDER BY is_capital DESC, id').all(userId);
     const stones = q('SELECT id, name, x, y FROM villages WHERE user_id = ? AND is_stone = 1 ORDER BY id').all(userId);
     const ss = seasonState();
@@ -1220,7 +1307,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       id: u.id, name: u.name, clan: u.clan, clanName: CLANS[u.clan].name,
       protectedUntil: u.protected_until, villages, unreadReports: unread, unreadMessages,
       alliance: alliance ? { ...alliance, role: u.alliance_role } : null, allianceInvites: invites,
-      stones, season: { riseAt: ss.riseAt, risen: ss.risen, winner: ss.winner },
+      stones, season: { number: metaGet('season') ?? 1, riseAt: ss.riseAt, risen: ss.risen, winner: ss.winner, resetAt: resetAt(ss) },
     };
   }
 
@@ -1478,6 +1565,131 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     };
   }
 
+  // --- The champion -----------------------------------------------------------------------------
+
+  const getHero = (userId) => (userId ? q('SELECT * FROM heroes WHERE user_id = ?').get(userId) : null);
+  const heroPoints = (h) => ({ strength: 0, leader: 0, shield: 0, looter: 0, ...parse(h?.points) });
+  const pointsSpent = (pts) => Object.values(pts).reduce((a, b) => a + b, 0);
+
+  /** Every player has a champion at their capital (older accounts get theirs on first visit). */
+  function ensureHero(userId) {
+    if (getHero(userId)) return;
+    const capital = q('SELECT id FROM villages WHERE user_id = ? AND is_capital = 1').get(userId);
+    if (!capital) return;
+    q('INSERT INTO heroes (user_id, home_id) VALUES (?, ?)').run(userId, capital.id);
+    addUnits(capital.id, capital.id, { hero: 1 });
+  }
+
+  function heroGainXp(userId, xp, t) {
+    const h = getHero(userId);
+    if (!h || !(xp > 0)) return;
+    const before = heroLevel(h.xp);
+    const after = heroLevel(h.xp + xp);
+    q('UPDATE heroes SET xp = xp + ? WHERE user_id = ?').run(xp, userId);
+    if (after > before) {
+      report(userId, t, 'hero', `Din kämpe nådde nivå ${after}`, { level: after, gained: after - before });
+    }
+  }
+
+  function heroFell(userId, t, where) {
+    const h = getHero(userId);
+    if (!h || !h.alive) return;
+    q('UPDATE heroes SET alive = 0 WHERE user_id = ?').run(userId);
+    // Any champion left standing in a stack (e.g. a partial loss rounded away) is gone too.
+    q("DELETE FROM units WHERE home_id = ? AND type = 'hero'").run(h.home_id);
+    report(userId, t, 'hero', 'Din kämpe har fallit', { fell: true, where: villageRef(where), level: heroLevel(h.xp) });
+  }
+
+  function heroView(userId) {
+    return tx(() => {
+      processDue(clock());
+      ensureHero(userId);
+      const h = getHero(userId);
+      if (!h) throw new GameError('Du har ingen kämpe.', 404);
+      const ref = refCache();
+      const pts = heroPoints(h);
+      const level = heroLevel(h.xp);
+      const at = q("SELECT village_id FROM units WHERE home_id = ? AND type = 'hero'").get(h.home_id);
+      const moving = at ? null : q("SELECT * FROM movements WHERE home_id = ? AND units LIKE '%\"hero\"%'").get(h.home_id);
+      const reviving = q("SELECT * FROM train_queue WHERE village_id = ? AND type = 'hero'").get(h.home_id);
+      const rev = heroRevival(level);
+      return {
+        name: UNITS.hero.name, level, maxLevel: HERO.maxLevel, xp: Math.floor(h.xp),
+        levelXp: heroXpFor(level), nextXp: level < HERO.maxLevel ? heroXpFor(level + 1) : null,
+        points: pts, free: level - pointsSpent(pts), skills: HERO.skills,
+        atk: UNITS.hero.atk + pts.strength * HERO.strengthPerPoint, def: UNITS.hero.def + pts.strength * HERO.strengthPerPoint,
+        speed: UNITS.hero.speed, alive: !!h.alive, home: ref(h.home_id),
+        where: at ? ref(at.village_id) : null,
+        moving: moving ? movementView(moving, h.home_id, userId, ref) : null,
+        reviving: reviving ? { endsAt: reviving.next_at } : null,
+        revive: { cost: rev.cost, time: scaled(rev.time) },
+      };
+    });
+  }
+
+  const heroSkill = command((userId, skill) => {
+    if (!has(HERO.skills, skill)) throw new GameError('Okänd färdighet.');
+    const h = getHero(userId);
+    if (!h) throw new GameError('Du har ingen kämpe.', 404);
+    const pts = heroPoints(h);
+    if (heroLevel(h.xp) - pointsSpent(pts) < 1) throw new GameError('Kämpen har inga poäng att fördela.');
+    if (pts[skill] >= HERO.skills[skill].max) throw new GameError(`${HERO.skills[skill].name} är redan på högsta nivå.`);
+    pts[skill] += 1;
+    q('UPDATE heroes SET points = ? WHERE user_id = ?').run(JSON.stringify(pts), userId);
+    return { points: pts };
+  });
+
+  const reviveHero = command((userId) => {
+    const h = getHero(userId);
+    if (!h) throw new GameError('Du har ingen kämpe.', 404);
+    if (h.alive) throw new GameError('Kämpen lever.');
+    if (q("SELECT 1 FROM train_queue WHERE village_id = ? AND type = 'hero'").get(h.home_id)) throw new GameError('Kämpen håller redan på att väckas.');
+    const t = clock();
+    const v = settle(ownVillage(userId, h.home_id).id, t);
+    const rev = heroRevival(heroLevel(h.xp));
+    spend(v, rev.cost);
+    const each = scaled(rev.time);
+    q("INSERT INTO train_queue (village_id, building, type, remaining, each_ms, next_at) VALUES (?, 'hall', 'hero', 1, ?, ?)").run(h.home_id, each, t + each);
+    return { endsAt: t + each };
+  });
+
+  // --- Overview of all villages ---------------------------------------------------------------
+
+  function overview(userId) {
+    return tx(() => {
+      processDue(clock());
+      const t = clock();
+      const ref = refCache();
+      const villages = q('SELECT id FROM villages WHERE user_id = ? AND is_stone = 0 ORDER BY is_capital DESC, id').all(userId).map(({ id }) => {
+        const v = settle(id, t);
+        const levels = levelsOf(id);
+        const r = rates(v, levels);
+        const eat = upkeepOf(id) * speed;
+        const hostile = q(`SELECT m.arrives_at FROM movements m JOIN villages h ON h.id = m.home_id
+                           WHERE m.to_id = ? AND m.kind IN ('attack', 'raid', 'scout') AND COALESCE(h.user_id, 0) != ? ORDER BY m.arrives_at`).all(id, userId);
+        return {
+          id, name: v.name, x: v.x, y: v.y, capital: !!v.is_capital, loyalty: Math.floor(v.loyalty),
+          resources: Object.fromEntries(RESOURCES.map((res) => [res, Math.floor(v[res])])),
+          capacity: storageCapacity(levels.storehouse),
+          rates: { ...r, food: r.food - eat },
+          build: q('SELECT type, level, ends_at FROM build_queue WHERE village_id = ? ORDER BY ends_at').all(id)
+            .map((j) => ({ name: BUILDINGS[j.type].name, level: j.level, endsAt: j.ends_at })),
+          training: q('SELECT type, remaining, next_at, each_ms FROM train_queue WHERE village_id = ? ORDER BY next_at').all(id)
+            .map((j) => ({ type: j.type, name: UNITS[j.type].name, remaining: j.remaining, endsAt: j.next_at + (j.remaining - 1) * j.each_ms })),
+          units: homeUnits(id),
+          incoming: { count: hostile.length, first: hostile[0]?.arrives_at ?? null },
+          merchants: merchantsOf(id),
+        };
+      });
+      const stones = q('SELECT id FROM villages WHERE user_id = ? AND is_stone = 1 ORDER BY id').all(userId).map(({ id }) => ({
+        ...ref(id),
+        defenders: unitsMap(q('SELECT type, count FROM units WHERE village_id = ?').all(id)),
+        incoming: q("SELECT COUNT(*) AS n FROM movements WHERE to_id = ? AND kind IN ('attack', 'raid', 'scout')").get(id).n,
+      }));
+      return { now: t, villages, stones };
+    });
+  }
+
   /** The race for glory: the stones, who holds them, and the standings. */
   function gloryView() {
     processDue(clock());
@@ -1503,7 +1715,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       ...holders('player').map((u) => ({ kind: 'player', name: u.name, glory: u.glory + pending(u, 'player') })),
     ].sort((a, b) => b.glory - a.glory).slice(0, 20)
       .map((r, i) => ({ rank: i + 1, ...r, glory: Math.floor(r.glory), rate: stones.filter((st) => (r.kind === 'alliance' ? st.alliance === r.tag && st.owner : st.owner === r.name && !st.alliance)).reduce((x, st) => x + st.glory * speed, 0) }));
-    return { goal: gloryGoal, speed, riseAt: s.riseAt, risen: s.risen, winner: s.winner, stones, standings, guards: STONE.guards };
+    return {
+      season: metaGet('season') ?? 1, goal: gloryGoal, speed, riseAt: s.riseAt, risen: s.risen, winner: s.winner, resetAt: resetAt(s),
+      stones, standings, guards: STONE.guards, hallOfFame: hallOfFame(),
+    };
   }
 
   function allianceRanking() {
@@ -1522,8 +1737,9 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     createAlliance, inviteToAlliance, answerInvite, leaveAlliance, kickMember, setAllianceDescription, allianceView, allianceRanking,
     db, speed, mapRadius, tx, processDue, ensureWorld, createPlayer, settle, cleanup,
     build, cancelBuild, train, sendTroops, sendResources, returnTroops, renameVillage,
-    villageState, me, map, ranking, reports, readReport, deleteReport, gloryView,
+    villageState, me, map, ranking, reports, readReport, deleteReport, gloryView, hallOfFame,
+    heroView, heroSkill, reviveHero, overview,
     // Exposed for tests.
-    _internal: { getVillage, levelsOf, homeUnits, upkeepOf, slotsOf },
+    _internal: { getVillage, levelsOf, homeUnits, upkeepOf, slotsOf, getHero },
   };
 }

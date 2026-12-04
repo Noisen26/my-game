@@ -239,6 +239,11 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
   route('GET', /^\/api\/map$/, true, ({ url }) => game.map(Number(url.searchParams.get('x')) || 0, Number(url.searchParams.get('y')) || 0, Number(url.searchParams.get('r')) || 7));
   route('GET', /^\/api\/ranking$/, true, () => ({ players: game.ranking() }));
   route('GET', /^\/api\/glory$/, true, () => game.gloryView());
+  route('GET', /^\/api\/halloffame$/, false, () => ({ seasons: game.hallOfFame() }));
+  route('GET', /^\/api\/overview$/, true, ({ user }) => game.overview(user));
+  route('GET', /^\/api\/hero$/, true, ({ user }) => game.heroView(user));
+  route('POST', /^\/api\/hero\/skill$/, true, ({ user, body }) => game.heroSkill(user, body.skill));
+  route('POST', /^\/api\/hero\/revive$/, true, ({ user }) => game.reviveHero(user));
   route('GET', /^\/api\/reports$/, true, ({ user }) => ({ reports: game.reports(user) }));
   route('GET', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => game.readReport(user, vid(p)));
   route('DELETE', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => (game.deleteReport(user, vid(p)), { ok: true }));
@@ -305,7 +310,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const db = openDb(config.dbFile);
   const game = createGame({
     db, speed: config.speed, mapRadius: config.mapRadius, protectionHours: config.protectionHours,
-    stoneDays: config.stoneDays, gloryGoal: config.gloryGoal,
+    stoneDays: config.stoneDays, gloryGoal: config.gloryGoal, resetDays: config.resetDays,
   });
   if (game.ensureWorld()) console.log('Ny värld skapad.');
   setInterval(() => {

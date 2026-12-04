@@ -250,3 +250,16 @@ table.list th.right, table.list td.right { text-align: right; }
 .panel.winner { border-color: var(--gold); }
 progress { width: 140px; height: 10px; accent-color: var(--gold-2); vertical-align: middle; }
 @media (max-width: 860px) { progress { width: 70px; } }
+
+/* Champion and overview */
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 10px 0; }
+.skill { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel-2); border-radius: 8px; padding: 8px 12px; }
+.skill button { padding: 4px 12px; }
+.overview td { vertical-align: top; }
+.login .fame { margin-top: 20px; }
+@media (max-width: 860px) {
+  .overview thead { display: none; }
+  .overview tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 0; border-bottom: 1px solid #3a2e22; }
+  .overview td { border: none !important; padding: 0 !important; }
+  .overview td:first-child, .overview td:nth-child(2) { grid-column: 1 / -1; }
+}
