@@ -238,6 +238,7 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
   route('GET', /^\/api\/alliances$/, true, () => ({ alliances: game.allianceRanking() }));
   route('GET', /^\/api\/map$/, true, ({ url }) => game.map(Number(url.searchParams.get('x')) || 0, Number(url.searchParams.get('y')) || 0, Number(url.searchParams.get('r')) || 7));
   route('GET', /^\/api\/ranking$/, true, () => ({ players: game.ranking() }));
+  route('GET', /^\/api\/glory$/, true, () => game.gloryView());
   route('GET', /^\/api\/reports$/, true, ({ user }) => ({ reports: game.reports(user) }));
   route('GET', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => game.readReport(user, vid(p)));
   route('DELETE', /^\/api\/reports\/(?<id>\d+)$/, true, ({ user, p }) => (game.deleteReport(user, vid(p)), { ok: true }));
@@ -302,7 +303,10 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const db = openDb(config.dbFile);
-  const game = createGame({ db, speed: config.speed, mapRadius: config.mapRadius, protectionHours: config.protectionHours });
+  const game = createGame({
+    db, speed: config.speed, mapRadius: config.mapRadius, protectionHours: config.protectionHours,
+    stoneDays: config.stoneDays, gloryGoal: config.gloryGoal,
+  });
   if (game.ensureWorld()) console.log('Ny värld skapad.');
   setInterval(() => {
     try {

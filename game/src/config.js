@@ -20,6 +20,9 @@ export const config = {
   cookieSecure: process.env.COOKIE_SECURE === '1',
   // Set TRUST_PROXY=1 behind a reverse proxy so rate limits use the X-Forwarded-For address.
   trustProxy: process.env.TRUST_PROXY === '1',
+  // Days (before game speed) until the rune stones rise, and the glory needed to win the season.
+  stoneDays: num('STONE_DAYS', 14),
+  gloryGoal: num('GLORY_GOAL', 1000),
   // Hours of protection for new players, before game speed is applied.
   protectionHours: num('PROTECTION_HOURS', 72),
 };

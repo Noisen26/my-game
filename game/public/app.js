@@ -19,6 +19,7 @@ const S = {
   message: null,
   compose: null,
   alliance: null,
+  glory: null,
   rankingKind: 'players',
   refreshing: false,
   dirty: false, // the player has typed into a form since the last render
@@ -161,6 +162,7 @@ async function refresh(force = false) {
     if (S.tab === 'map') await loadMap();
     if (S.tab === 'reports' && !S.report) await loadReports();
     if (S.tab === 'alliance') await loadAlliance();
+    if (S.tab === 'stones') await loadGlory();
     if (force || !S.dirty) renderGame();
   } catch (e) {
     if (e.status === 404 && S.me) {
@@ -250,8 +252,10 @@ function renderGame() {
     ['reports', `Rapporter${S.me.unreadReports ? ` (${S.me.unreadReports})` : ''}`],
     ['messages', `Meddelanden${S.me.unreadMessages ? ` (${S.me.unreadMessages})` : ''}`],
     ['alliance', `Fölag${S.me.allianceInvites && !S.me.alliance ? ` (${S.me.allianceInvites})` : ''}`],
+    ['stones', 'ᛟ Runstenar'],
     ['ranking', 'Topplista'],
   ];
+  const winner = S.me.season?.winner;
   const scrollY = window.scrollY;
   const protectedLeft = S.me.protectedUntil - now();
   S.dirty = false;
@@ -276,6 +280,8 @@ function renderGame() {
           h('span', { class: 'cap' }, '/', fmtNum(v.capacity)),
           h('span', { class: rate < 0 ? 'rate neg' : 'rate' }, `${rate >= 0 ? '+' : ''}${fmtNum(rate)}/h`));
       })),
+    winner ? h('div', { class: 'winner-banner' }, '🏆 ', winnerName(winner), ' har vunnit säsongen. ',
+      h('button', { class: 'link', onclick: () => switchTab('stones') }, 'Se ställningen')) : '',
     h('nav', { class: 'tabs' }, tabs.map(([k, label]) =>
       h('button', { class: S.tab === k ? 'active' : '', onclick: () => switchTab(k) }, label))),
     h('main', { class: 'content' }, renderTab()));
@@ -293,6 +299,7 @@ async function switchTab(tab) {
   if (tab === 'ranking') await loadRanking();
   if (tab === 'messages') { S.message = null; await loadMessages().catch((e) => toast(e.message, true)); }
   if (tab === 'alliance') await loadAlliance().catch((e) => toast(e.message, true));
+  if (tab === 'stones') await loadGlory().catch((e) => toast(e.message, true));
   renderGame();
 }
 
@@ -304,6 +311,7 @@ function renderTab() {
     case 'ranking': return renderRanking();
     case 'messages': return renderMessages();
     case 'alliance': return renderAlliance();
+    case 'stones': return renderGlory();
     default: return renderVillage();
   }
 }
@@ -516,10 +524,11 @@ function renderMap() {
     m.tiles.map((t) => {
       const v = t.village;
       let cls = `tile t-${t.terrain}`;
-      if (v) cls += v.userId === S.me.id ? ' own' : v.camp ? ' camp' : S.me.alliance && v.allianceId === S.me.alliance.id ? ' ally' : ' player';
+      if (v) cls += v.userId === S.me.id ? ' own' : v.camp || (v.stone && !v.userId) ? ' camp' : S.me.alliance && v.allianceId === S.me.alliance.id ? ' ally' : ' player';
+      if (v?.stone) cls += ' stone';
       if (S.selected && S.selected.x === t.x && S.selected.y === t.y) cls += ' sel';
       const title = v ? `${v.name} (${t.x}|${t.y})${v.owner ? ` · ${v.owner}` : ''}${v.capital ? ' · huvudgård' : ''}` : `${S.rules.terrain[t.terrain]?.name ?? ''} (${t.x}|${t.y})`;
-      const icon = !v ? '' : v.camp ? '⛺' : v.userId === S.me.id ? (v.capital ? '🏰' : '🏠') : v.capital ? '🏯' : '🛖';
+      const icon = !v ? '' : v.stone ? 'ᛟ' : v.camp ? '⛺' : v.userId === S.me.id ? (v.capital ? '🏰' : '🏠') : v.capital ? '🏯' : '🛖';
       return h('button', {
         class: cls, title, 'aria-label': title, disabled: t.terrain === 'void',
         onclick: () => {
@@ -550,7 +559,7 @@ function renderMap() {
         h('button', { class: 'link', onclick: async () => { S.mapCenter = { x: S.v.village.x, y: S.v.village.y }; await loadMap(); renderGame(); } }, 'Min by')),
       grid,
       h('p', { class: 'legend muted small' },
-        '🏰 din huvudgård · 🏠 din by · 🏯 andras huvudgård · 🛖 andras by (grön ram: ditt fölag) · ⛺ rövarläger · ',
+        '🏰 din huvudgård · 🏠 din by · 🏯 andras huvudgård · 🛖 andras by (grön ram: ditt fölag) · ⛺ rövarläger · ᛟ runsten · ',
         h('span', { class: 'sw t-meadow' }), ' äng ', h('span', { class: 'sw t-forest' }), ' skog ',
         h('span', { class: 'sw t-hills' }), ' kullar ', h('span', { class: 'sw t-mountain' }), ' fjäll ',
         h('span', { class: 'sw t-lake' }), ' sjö')),
@@ -578,6 +587,7 @@ function renderTileInfo() {
       t.terrain !== 'lake' && t.terrain !== 'void' ? renderSettleForm(t) : null];
   }
   const own = v.userId === S.me.id;
+  if (v.stone) return renderStoneInfo(t, head, own);
   const info = v.camp
     ? [h('p', {}, `Rövarläger av styrka ${'★'.repeat(v.camp)}. Laglösa krigare som vaktar stulet gods. Deras trupper återhämtar sig med tiden.`),
       S.rules.campUnits?.[v.camp] ? h('p', { class: 'muted small' }, 'Vaktas fullt utvilat av ungefär: ', unitList(S.rules.campUnits[v.camp]), '. Spana först för att se hur många som finns kvar.') : null]
@@ -603,7 +613,7 @@ function renderSendForm(t, friendly = false) {
       h('option', { value: 'raid' }, 'Plundra (strid kort, ta byte)'),
       h('option', { value: 'attack' }, 'Anfall (strid till sista man; jarlar sänker lojaliteten)'),
       h('option', { value: 'scout' }, 'Spana (endast spejare)'),
-      t.village.camp ? null : h('option', { value: 'reinforce' }, 'Förstärk (stanna och försvara)'));
+      t.village.camp || !t.village.userId ? null : h('option', { value: 'reinforce' }, 'Förstärk (stanna och försvara)'));
   const update = () => {
     const chosen = Object.entries(inputs).filter(([, i]) => Number(i.value) > 0).map(([k]) => k);
     if (!chosen.length) { eta.textContent = 'Välj trupper.'; return; }
@@ -762,6 +772,16 @@ function renderReport(r) {
       parts.push(h('p', {}, `${b.by} bjuder in dig till fölaget ${b.alliance.name} [${b.alliance.tag}]. `,
         pending ? h('button', { class: 'link', onclick: () => switchTab('alliance') }, 'Svara under Fölag')
           : h('span', { class: 'muted' }, member ? 'Du är med i fölaget.' : 'Inbjudan gäller inte längre.')));
+    }
+  } else if (r.kind === 'glory') {
+    if (b.risen) {
+      parts.push(h('p', {}, `Runstenar har rest sig på kartan, vaktade av draugar. Den som håller en sten ristar runor och samlar ära åt sitt fölag. Först till ${fmtNum(b.goal)} ära vinner säsongen.`),
+        h('ul', {}, b.stones.map((st) => h('li', {}, `${st.big ? '★ ' : ''}${st.name} (${st.x}|${st.y})`))),
+        h('button', { class: 'link', onclick: () => switchTab('stones') }, 'Till runstenarna'));
+    } else if (b.winner) {
+      parts.push(h('p', { class: 'win' }, `🏆 ${winnerName(b.winner)} nådde först målet och har vunnit säsongen.`));
+    } else if (b.taken) {
+      parts.push(h('p', {}, `${b.taken.by}${b.taken.tag ? ` [${b.taken.tag}]` : ''} har tagit ${placeName(b.taken.stone)}${b.taken.from ? ` från ${b.taken.from}` : ' från draugarna'}.`));
     }
   } else if (r.kind === 'starvation') {
     parts.push(h('p', {}, 'Födan tog slut och trupper lämnade byn (även trupper på väg räknas):'), unitTable([['Förlorade', b.lost]]),
@@ -944,6 +964,68 @@ function renderAlliance() {
         }, inviteName, h('button', {}, 'Bjud in'))
         : null,
       a.pending.length ? h('p', { class: 'muted small' }, 'Väntar på svar: ', a.pending.join(', ')) : null)];
+}
+
+// --- Rune stones --------------------------------------------------------------------------------
+
+const winnerName = (w) => (w.kind === 'alliance' ? `${w.name} [${w.tag}]` : w.name);
+
+async function loadGlory() {
+  S.glory = await api('GET', '/api/glory');
+}
+
+const toMap = (x, y) => async () => { S.tab = 'map'; S.mapCenter = { x, y }; S.selected = null; await loadMap(); renderGame(); };
+
+function renderGlory() {
+  const g = S.glory;
+  if (!g) return h('p', {}, 'Laddar…');
+  const intro = h('p', { class: 'muted' },
+    'När runstenarna reser sig vaktas de av draugar. Erövra en sten med jarlar, precis som en by (den kräver ingen plats i Tingshuset). ',
+    `Så länge du håller den samlar ditt fölag ära varje timme, och den som först når ${fmtNum(g.goal)} ära vinner säsongen. `,
+    'Andra kan ta stenen ifrån dig, så skicka förstärkning dit.');
+  if (!g.risen) {
+    return h('section', { class: 'panel' }, h('h2', {}, 'ᛟ Runstenarna'), intro,
+      g.riseAt ? h('p', {}, 'Runstenarna reser sig om ', countdown(g.riseAt), '.') : h('p', {}, 'Den här världen har inga runstenar.'),
+      h('p', { class: 'muted small' }, 'Varje sten vaktas av ungefär ', unitList(g.guards), ' bakom en vall av nivå 10. Draugarna samlar sig långsamt igen efter ett anfall.'));
+  }
+  return [
+    g.winner ? h('section', { class: 'panel winner' }, h('h2', {}, '🏆 Säsongen är avgjord'),
+      h('p', {}, `${winnerName(g.winner)} nådde först ${fmtNum(g.goal)} ära, ${fmtTime(g.winner.at)}.`)) : null,
+    h('section', { class: 'panel' },
+      h('h2', {}, 'Ära'), intro,
+      g.standings.length
+        ? h('table', { class: 'list' },
+          h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Fölag eller hövding'), h('th', {}, `Ära (mål ${fmtNum(g.goal)})`), h('th', { class: 'right' }, 'Per timme'))),
+          h('tbody', {}, g.standings.map((r) => h('tr', { class: (r.kind === 'alliance' ? S.me.alliance?.tag === r.tag : r.name === S.me.name) ? 'me' : '' },
+            h('td', {}, r.rank),
+            h('td', {}, r.kind === 'alliance' ? `${r.name} [${r.tag}]` : r.name),
+            h('td', {}, h('progress', { max: g.goal, value: Math.min(g.goal, r.glory) }), ' ', fmtNum(r.glory)),
+            h('td', { class: 'right' }, r.rate ? `+${fmtNum(r.rate)}` : '–')))))
+        : h('p', { class: 'muted' }, 'Ingen har tagit en runsten än.')),
+    h('section', { class: 'panel' },
+      h('h2', {}, 'Stenarna'),
+      h('table', { class: 'list' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Sten'), h('th', {}, 'Plats'), h('th', {}, 'Hålls av'), h('th', { class: 'right' }, 'Ära per timme'))),
+        h('tbody', {}, g.stones.map((st) => h('tr', {},
+          h('td', {}, st.big ? '★ ' : '', st.name),
+          h('td', {}, h('button', { class: 'link small', onclick: toMap(st.x, st.y) }, `(${st.x}|${st.y})`)),
+          h('td', {}, st.owner ? `${st.owner}${st.alliance ? ` [${st.alliance}]` : ''}` : h('span', { class: 'muted' }, 'draugarna')),
+          h('td', { class: 'right' }, fmtNum(st.glory * g.speed)))))),
+      h('p', { class: 'muted small' }, 'Ostyrda stenar vaktas fullt utvilade av ungefär ', unitList(g.guards), ' bakom en vall av nivå 10.')),
+  ];
+}
+
+function renderStoneInfo(t, head, own) {
+  const v = t.village;
+  const ally = !own && S.me.alliance && v.allianceId === S.me.alliance.id;
+  const holder = v.owner ? `Hålls av ${v.owner}${v.alliance ? ` [${v.alliance}]` : ''}.` : 'Vaktas av draugar.';
+  return [...head,
+    h('p', {}, `${v.stone.big ? 'Den stora runstenen i världens mitt' : 'En runsten'}. ${holder} Ger ${fmtNum(v.stone.glory * S.rules.speed)} ära per timme åt den som håller den.`),
+    h('p', { class: 'muted small' }, own || ally
+      ? 'Skicka förstärkning hit för att hålla stenen.'
+      : 'Erövra den med jarlar i ett anfall. Fridslöfte skyddar inte runstenar.'),
+    !own && v.owner ? h('button', { class: 'link small', onclick: () => compose(v.owner) }, `Skriv till ${v.owner}`) : null,
+    renderSendForm(t, own || ally)];
 }
 
 // --- Ranking ------------------------------------------------------------------------------------

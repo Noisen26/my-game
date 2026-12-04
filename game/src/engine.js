@@ -10,7 +10,7 @@ import {
   hiddenByCellar, unitCost, trainTime, missingRequirements, renown, distance, armySpeed, travelTime,
   carryCapacity, upkeep, battle, wallBonus, applyLosses, plunder, terrainAt, campLevelAt, BUILDING_ORDER, UNIT_ORDER,
   SETTLERS_NEEDED, LOYALTY_PER_JARL, LOYALTY_REGEN, LOYALTY_AFTER_CONQUEST, expansionSlots, ALLIANCE_MAX_MEMBERS,
-  has, genitive, cleanPlayerText, LATIN_NAME,
+  has, genitive, cleanPlayerText, LATIN_NAME, STONE, stoneSites,
 } from './rules.js';
 
 export class GameError extends Error {
@@ -34,7 +34,7 @@ const sumUnits = (a, b) => {
   return out;
 };
 
-export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, clock = () => Date.now() }) {
+export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, stoneDays = 14, gloryGoal = 1000, clock = () => Date.now() }) {
   const q = (sql) => db.prepare(sql);
   const parse = (s) => JSON.parse(s || '{}');
   const scaled = (ms) => Math.max(1000, Math.round(ms / speed));
@@ -137,7 +137,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const loyalty = Math.min(100, v.loyalty + LOYALTY_REGEN * speed * hours);
     q('UPDATE villages SET wood = ?, stone = ?, iron = ?, food = ?, loyalty = ?, updated_at = ? WHERE id = ?')
       .run(next.wood, next.stone, next.iron, next.food, loyalty, t, vid);
-    if (!v.user_id && v.npc_level > 0) regenerateCamp(v, hours);
+    if (!v.user_id && (v.npc_level > 0 || v.is_stone)) regenerateCamp(v, hours);
     return getVillage(vid);
   }
 
@@ -183,9 +183,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     }
   }
 
-  /** Camps grow back 20 % of their garrison per hour. Fractions are kept so frequent visits do not stop it. */
+  /** Camps grow back 20 % of their garrison per hour (stones 5 %). Fractions are kept so frequent visits do not stop it. */
   function regenerateCamp(v, hours) {
-    const base = CAMP.units(v.npc_level);
+    const base = v.is_stone ? STONE.guards : CAMP.units(v.npc_level);
+    const perHour = v.is_stone ? STONE.regenPerHour : 0.2;
     const have = homeUnits(v.id);
     const carry = parse(v.camp_regen);
     const add = {};
@@ -195,7 +196,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         carry[t] = 0;
         continue;
       }
-      const grow = (carry[t] ?? 0) + n * 0.2 * hours * speed;
+      const grow = (carry[t] ?? 0) + n * perHour * hours * speed;
       add[t] = Math.min(missing, Math.floor(grow));
       carry[t] = add[t] === missing ? 0 : grow - add[t];
     }
@@ -296,15 +297,108 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     return Math.min(now, ...times);
   }
 
+  // --- The season: rune stones and glory -----------------------------------------------------
+
+  const metaGet = (key) => {
+    const row = q('SELECT value FROM meta WHERE key = ?').get(key);
+    return row ? JSON.parse(row.value) : null;
+  };
+  const metaSet = (key, value) => q('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+    .run(key, JSON.stringify(value));
+  // Read once, then kept in step by the functions below (one process owns the database).
+  let season = null;
+  function seasonState() {
+    if (!season) {
+      const world = metaGet('world');
+      season = {
+        riseAt: world ? world.created + Math.round((stoneDays * 86400_000) / speed) : null,
+        risen: !!metaGet('stones'),
+        gloryAt: metaGet('glory_at'),
+        winner: metaGet('winner'),
+      };
+    }
+    return season;
+  }
+  const stoneRate = (s) => (s.stone_big ? STONE.bigGloryPerHour : STONE.gloryPerHour);
+
+  /** Bring the season up to time t: raise the stones when their time has come, then hand out glory. */
+  function advanceSeason(t) {
+    const s = seasonState();
+    if (s.riseAt == null) return;
+    if (!s.risen && t >= s.riseAt) raiseStones(s.riseAt);
+    if (s.risen && !s.winner) accrueGlory(t);
+  }
+
+  function raiseStones(t) {
+    const s = seasonState();
+    const insert = q('INSERT INTO villages (user_id, name, x, y, wood, stone, iron, food, updated_at, npc_level, is_stone, stone_big) VALUES (NULL, ?, ?, ?, 0, 0, 0, 0, ?, 0, 1, ?)');
+    const placed = [];
+    for (const site of stoneSites(mapRadius)) {
+      const spot = nearestFreeTile(site.x, site.y);
+      if (!spot) continue;
+      const id = Number(insert.run(site.name, spot.x, spot.y, t, site.big ? 1 : 0).lastInsertRowid);
+      addUnits(id, id, STONE.guards);
+      placed.push({ name: site.name, x: spot.x, y: spot.y, big: site.big });
+    }
+    metaSet('stones', { at: t });
+    metaSet('glory_at', t);
+    s.risen = true;
+    s.gloryAt = t;
+    const body = { risen: true, stones: placed, goal: gloryGoal };
+    for (const u of q('SELECT id FROM users').all()) report(u.id, t, 'glory', 'Runstenarna har rest sig', body);
+  }
+
+  function nearestFreeTile(x0, y0) {
+    for (let r = 0; r <= mapRadius; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (tileFree(x0 + dx, y0 + dy)) return { x: x0 + dx, y: y0 + dy };
+        }
+      }
+    }
+    return null;
+  }
+
+  function accrueGlory(t) {
+    const s = seasonState();
+    if (s.gloryAt == null || t <= s.gloryAt) return;
+    const hours = (t - s.gloryAt) / 3600_000;
+    const held = q('SELECT v.stone_big, v.user_id, u.alliance_id FROM villages v JOIN users u ON u.id = v.user_id WHERE v.is_stone = 1').all();
+    for (const h of held) {
+      const points = stoneRate(h) * speed * hours;
+      if (h.alliance_id) q('UPDATE alliances SET glory = glory + ? WHERE id = ?').run(points, h.alliance_id);
+      else q('UPDATE users SET glory = glory + ? WHERE id = ?').run(points, h.user_id);
+    }
+    s.gloryAt = t;
+    metaSet('glory_at', t);
+    if (held.length) checkWinner(t);
+  }
+
+  function checkWinner(t) {
+    const a = q('SELECT id, name, tag, glory FROM alliances WHERE glory >= ? ORDER BY glory DESC LIMIT 1').get(gloryGoal);
+    const u = q('SELECT id, name, glory FROM users WHERE alliance_id IS NULL AND glory >= ? ORDER BY glory DESC LIMIT 1').get(gloryGoal);
+    const best = a && (!u || a.glory >= u.glory) ? { kind: 'alliance', id: a.id, name: a.name, tag: a.tag } : u ? { kind: 'player', id: u.id, name: u.name } : null;
+    if (!best) return;
+    const winner = { ...best, at: t };
+    metaSet('winner', winner);
+    seasonState().winner = winner;
+    const title = best.kind === 'alliance' ? `${best.name} [${best.tag}] har vunnit säsongen` : `${best.name} har vunnit säsongen`;
+    for (const user of q('SELECT id FROM users').all()) report(user.id, t, 'glory', title, { winner });
+  }
+
   function processDue(now = clock()) {
     return tx(() => {
       let handled = 0;
       for (let ev = nextEvent(now); ev; ev = nextEvent(now)) {
+        // Glory is counted up to the moment of each event, so a stone changing hands is paid out fairly.
+        advanceSeason(ev.t);
         if (ev.kind === 'build') finishBuilding(ev.id);
         else if (ev.kind === 'train') finishTraining(ev.id, now);
         else arrive(ev.id);
         if (++handled > 100_000) throw new Error('event loop did not converge');
       }
+      advanceSeason(now);
       return handled;
     });
   }
@@ -495,7 +589,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const result = battle({
       attackers: Object.entries(units).map(([type, count]) => ({ type, count, clan: attackerClan })),
       defenders: stacks.map((s) => ({ type: s.type, count: s.count, clan: homes.get(s.home_id) })),
-      wallLevel: levels.wall,
+      wallLevel: target.is_stone ? STONE.wall : levels.wall,
       defenderClan,
       mode: m.kind,
     });
@@ -531,7 +625,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       conquest,
       mode: m.kind,
       attacker: { village: villageRef(home), units, lost: att.lost },
-      defender: { village: villageRef(target), units: defBefore, lost: defLost, wall: levels.wall },
+      defender: { village: villageRef(target), units: defBefore, lost: defLost, wall: target.is_stone ? STONE.wall : levels.wall },
       attack: result.attack,
       defense: result.defense,
       attackerWins: result.attackerWins,
@@ -557,7 +651,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
 
   /** How many villages a player may have, and how many they have or are about to found. */
   function slotsOf(userId) {
-    const villages = q('SELECT id, is_capital FROM villages WHERE user_id = ?').all(userId);
+    const villages = q('SELECT id, is_capital FROM villages WHERE user_id = ? AND is_stone = 0').all(userId);
     // Only the capital's Tingshus counts; otherwise every new village would add slots and growth would snowball.
     const capital = villages.find((v) => v.is_capital);
     const allowed = 1 + (capital ? expansionSlots(levelsOf(capital.id).thing) : 0);
@@ -613,7 +707,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     q('UPDATE villages SET loyalty = ? WHERE id = ?').run(after, target.id);
     if (after > 0) return { taken: false, loyalty: Math.round(after), before: Math.round(before) };
     const slots = slotsOf(attacker.id);
-    if (slots.used + slots.pending >= slots.allowed) {
+    // Rune stones need no free slot: anyone may hold them.
+    if (!target.is_stone && slots.used + slots.pending >= slots.allowed) {
       return {
         taken: false, loyalty: 0, before: Math.round(before), attackerNote: true,
         reason: 'Lojaliteten är noll, men du har ingen ledig plats för en ny by. Bygg ut Tingshuset på huvudgården.',
@@ -650,7 +745,14 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     q('DELETE FROM units WHERE village_id = ?').run(target.id);
     q('DELETE FROM build_queue WHERE village_id = ?').run(target.id);
     q('DELETE FROM train_queue WHERE village_id = ?').run(target.id);
-    const name = villageCountName(attacker);
+    const name = target.is_stone ? target.name : villageCountName(attacker);
+    if (target.is_stone) {
+      const tag = attacker.alliance_id ? q('SELECT tag FROM alliances WHERE id = ?').get(attacker.alliance_id)?.tag : null;
+      const who = `${attacker.name}${tag ? ` [${tag}]` : ''}`;
+      for (const u of q('SELECT id FROM users').all()) {
+        report(u.id, t, 'glory', `${who} har tagit ${target.name}`, { taken: { stone: villageRef(target), by: attacker.name, tag, from: owner ? getUser(owner)?.name ?? null : null } });
+      }
+    }
     q("UPDATE villages SET user_id = ?, name = ?, npc_level = 0, loyalty = ?, is_capital = 0, camp_regen = '{}' WHERE id = ?")
       .run(attacker.id, name, LOYALTY_AFTER_CONQUEST, target.id);
     const anyLost = Object.values(lostAbroad).some((n) => n > 0);
@@ -735,6 +837,13 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     return v;
   }
 
+  /** A village where the player may build and train: not a rune stone. */
+  function ownSettlement(userId, vid) {
+    const v = ownVillage(userId, vid);
+    if (v.is_stone) throw new GameError('Vid en runsten går det inte att bygga, träna eller byta namn.');
+    return v;
+  }
+
   function command(fn) {
     return (...args) => tx(() => {
       processDue(clock());
@@ -745,7 +854,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   const build = command((userId, vid, type) => {
     if (!has(BUILDINGS, type)) throw new GameError('Okänd byggnad.');
     const b = BUILDINGS[type];
-    ownVillage(userId, vid);
+    ownSettlement(userId, vid);
     const t = clock();
     const v = settle(vid, t);
     const levels = levelsOf(vid);
@@ -781,7 +890,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const u = UNITS[type];
     count = Math.floor(Number(count));
     if (!(count >= 1 && count <= 100_000)) throw new GameError('Ange ett antal.');
-    ownVillage(userId, vid);
+    ownSettlement(userId, vid);
     const t = clock();
     const v = settle(vid, t);
     const levels = levelsOf(vid);
@@ -831,14 +940,15 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       throw new GameError('Spejare strider inte. Välj uppdraget Spana.');
     }
     const t = clock();
-    if (kind === 'reinforce' && !target.user_id) throw new GameError('Rövarläger tar inte emot förstärkning.');
+    if (kind === 'reinforce' && !target.user_id) throw new GameError(target.is_stone ? 'Draugarna tar inte emot förstärkning.' : 'Rövarläger tar inte emot förstärkning.');
     if (HOSTILE.has(kind)) {
       if (target.user_id === userId) throw new GameError('Du kan inte anfalla din egen by.');
       if (target.user_id) {
         const defender = getUser(target.user_id);
         const me = getUser(userId);
         if (me.alliance_id && me.alliance_id === defender.alliance_id) throw new GameError(`${defender.name} är med i ditt fölag.`);
-        if (defender.protected_until > t) throw new GameError(`${defender.name} står under fridslöfte till ${new Date(defender.protected_until).toLocaleString('sv-SE')}.`);
+        // Rune stones are never protected: whoever holds one can be challenged.
+        if (defender.protected_until > t && !target.is_stone) throw new GameError(`${defender.name} står under fridslöfte till ${new Date(defender.protected_until).toLocaleString('sv-SE')}.`);
         // Attacking another player ends your own protection.
         q('UPDATE users SET protected_until = 0 WHERE id = ? AND protected_until > ?').run(userId, t);
       }
@@ -887,7 +997,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const from = ownVillage(userId, vid);
     const target = targetAt(x, y);
     if (target.id === from.id) throw new GameError('Välj en annan by.');
-    if (!target.user_id) throw new GameError('Rövarläger tar inte emot köpmän.');
+    if (!target.user_id || target.is_stone) throw new GameError(target.is_stone ? 'Runstenar tar inte emot köpmän.' : 'Rövarläger tar inte emot köpmän.');
     const cargo = {};
     let total = 0;
     for (const r of RESOURCES) {
@@ -925,7 +1035,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   });
 
   const renameVillage = command((userId, vid, name) => {
-    ownVillage(userId, vid);
+    ownSettlement(userId, vid);
     name = cleanPlayerText(name);
     if (name.length < 2 || name.length > 30) throw new GameError('Namnet ska vara 2–30 tecken.');
     q('UPDATE villages SET name = ? WHERE id = ?').run(name, vid);
@@ -1099,7 +1209,9 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     processDue(clock());
     const u = getUser(userId);
     if (!u) return null;
-    const villages = q('SELECT id, name, x, y, is_capital AS capital FROM villages WHERE user_id = ? ORDER BY is_capital DESC, id').all(userId);
+    const villages = q('SELECT id, name, x, y, is_capital AS capital FROM villages WHERE user_id = ? AND is_stone = 0 ORDER BY is_capital DESC, id').all(userId);
+    const stones = q('SELECT id, name, x, y FROM villages WHERE user_id = ? AND is_stone = 1 ORDER BY id').all(userId);
+    const ss = seasonState();
     const unread = q('SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND read = 0').get(userId).n;
     const unreadMessages = q('SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND read = 0 AND recipient_deleted = 0').get(userId).n;
     const alliance = u.alliance_id ? q('SELECT id, name, tag FROM alliances WHERE id = ?').get(u.alliance_id) : null;
@@ -1108,6 +1220,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       id: u.id, name: u.name, clan: u.clan, clanName: CLANS[u.clan].name,
       protectedUntil: u.protected_until, villages, unreadReports: unread, unreadMessages,
       alliance: alliance ? { ...alliance, role: u.alliance_role } : null, allianceInvites: invites,
+      stones, season: { riseAt: ss.riseAt, risen: ss.risen, winner: ss.winner },
     };
   }
 
@@ -1116,7 +1229,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     radius = clampInt(radius, 1, 12, 7);
     cx = clampInt(cx, -mapRadius, mapRadius, 0);
     cy = clampInt(cy, -mapRadius, mapRadius, 0);
-    const rows = q(`SELECT v.id, v.name, v.x, v.y, v.user_id, v.npc_level, v.is_capital, u.name AS owner, u.clan, u.alliance_id,
+    const rows = q(`SELECT v.id, v.name, v.x, v.y, v.user_id, v.npc_level, v.is_capital, v.is_stone, v.stone_big, u.name AS owner, u.clan, u.alliance_id,
                       (SELECT tag FROM alliances a WHERE a.id = u.alliance_id) AS tag,
                       (SELECT COALESCE(SUM(level), 0) FROM buildings b WHERE b.village_id = v.id) AS renown
                     FROM villages v LEFT JOIN users u ON u.id = v.user_id
@@ -1133,6 +1246,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
           village: v ? {
             id: v.id, name: v.name, owner: v.owner, clan: v.clan, renown: v.renown, camp: v.npc_level || 0,
             userId: v.user_id, alliance: v.tag, allianceId: v.alliance_id, capital: !!v.is_capital,
+            stone: v.is_stone ? { glory: stoneRate(v), big: !!v.stone_big } : null,
           } : null,
         });
       }
@@ -1145,7 +1259,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   function ranking() {
     const t = clock();
     if (rankingCache && t - rankingCache.at < 60_000) return rankingCache.list;
-    const list = q(`SELECT u.name, u.clan, COUNT(DISTINCT v.id) AS villages,
+    const list = q(`SELECT u.name, u.clan, COUNT(DISTINCT CASE WHEN v.is_stone = 0 THEN v.id END) AS villages,
                 (SELECT tag FROM alliances a WHERE a.id = u.alliance_id) AS alliance,
                 (SELECT COALESCE(SUM(b.level), 0) FROM buildings b JOIN villages v2 ON v2.id = b.village_id WHERE v2.user_id = u.id) AS renown
               FROM users u JOIN villages v ON v.user_id = u.id
@@ -1355,13 +1469,41 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const members = q('SELECT id, name, clan, alliance_role AS role FROM users WHERE alliance_id = ? ORDER BY created_at').all(a.id)
       .map((m) => ({
         ...m, clanName: CLANS[m.clan]?.name, renown: renownOfUser(m.id),
-        villages: q('SELECT name, x, y FROM villages WHERE user_id = ? ORDER BY is_capital DESC, id').all(m.id),
+        villages: q('SELECT name, x, y FROM villages WHERE user_id = ? AND is_stone = 0 ORDER BY is_capital DESC, id').all(m.id),
       }));
     const pending = q('SELECT u.name FROM alliance_invites i JOIN users u ON u.id = i.user_id WHERE i.alliance_id = ?').all(a.id).map((r) => r.name);
     return {
       alliance: { id: a.id, name: a.name, tag: a.tag, description: a.description, members, pending, role: u.alliance_role },
       invites,
     };
+  }
+
+  /** The race for glory: the stones, who holds them, and the standings. */
+  function gloryView() {
+    processDue(clock());
+    const s = seasonState();
+    const stones = q(`SELECT v.id, v.name, v.x, v.y, v.stone_big, v.user_id, u.name AS owner,
+                        (SELECT tag FROM alliances a WHERE a.id = u.alliance_id) AS tag
+                      FROM villages v LEFT JOIN users u ON u.id = v.user_id WHERE v.is_stone = 1 ORDER BY v.stone_big DESC, v.id`).all()
+      .map((v) => ({ id: v.id, name: v.name, x: v.x, y: v.y, big: !!v.stone_big, glory: stoneRate(v), owner: v.owner, alliance: v.tag }));
+    // Glory still to be counted since the last event, so the standings are current.
+    const pending = (row, kind) => {
+      if (!s.risen || s.winner || s.gloryAt == null) return 0;
+      const hours = (clock() - s.gloryAt) / 3600_000;
+      const held = kind === 'alliance'
+        ? q('SELECT v.stone_big FROM villages v JOIN users u ON u.id = v.user_id WHERE v.is_stone = 1 AND u.alliance_id = ?').all(row.id)
+        : q('SELECT v.stone_big FROM villages v JOIN users u ON u.id = v.user_id WHERE v.is_stone = 1 AND u.id = ? AND u.alliance_id IS NULL').all(row.id);
+      return held.reduce((sum, h) => sum + stoneRate(h) * speed * hours, 0);
+    };
+    const holders = (kind) => (kind === 'alliance'
+      ? q('SELECT id, name, tag, glory FROM alliances WHERE glory > 0 OR id IN (SELECT u.alliance_id FROM villages v JOIN users u ON u.id = v.user_id WHERE v.is_stone = 1) ORDER BY glory DESC LIMIT 20').all()
+      : q('SELECT id, name, glory FROM users WHERE alliance_id IS NULL AND (glory > 0 OR id IN (SELECT user_id FROM villages WHERE is_stone = 1 AND user_id IS NOT NULL)) ORDER BY glory DESC LIMIT 20').all());
+    const standings = [
+      ...holders('alliance').map((a) => ({ kind: 'alliance', name: a.name, tag: a.tag, glory: a.glory + pending(a, 'alliance') })),
+      ...holders('player').map((u) => ({ kind: 'player', name: u.name, glory: u.glory + pending(u, 'player') })),
+    ].sort((a, b) => b.glory - a.glory).slice(0, 20)
+      .map((r, i) => ({ rank: i + 1, ...r, glory: Math.floor(r.glory), rate: stones.filter((st) => (r.kind === 'alliance' ? st.alliance === r.tag && st.owner : st.owner === r.name && !st.alliance)).reduce((x, st) => x + st.glory * speed, 0) }));
+    return { goal: gloryGoal, speed, riseAt: s.riseAt, risen: s.risen, winner: s.winner, stones, standings, guards: STONE.guards };
   }
 
   function allianceRanking() {
@@ -1380,7 +1522,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     createAlliance, inviteToAlliance, answerInvite, leaveAlliance, kickMember, setAllianceDescription, allianceView, allianceRanking,
     db, speed, mapRadius, tx, processDue, ensureWorld, createPlayer, settle, cleanup,
     build, cancelBuild, train, sendTroops, sendResources, returnTroops, renameVillage,
-    villageState, me, map, ranking, reports, readReport, deleteReport,
+    villageState, me, map, ranking, reports, readReport, deleteReport, gloryView,
     // Exposed for tests.
     _internal: { getVillage, levelsOf, homeUnits, upkeepOf, slotsOf },
   };

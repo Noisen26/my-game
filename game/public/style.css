@@ -243,3 +243,10 @@ label.check { display: flex; gap: 6px; align-items: center; }
 label.check > input { width: auto; display: inline-block; margin: 0; }
 .tile.ally { box-shadow: inset 0 0 0 3px var(--green); }
 table.list th.right, table.list td.right { text-align: right; }
+
+/* Rune stones */
+.tile.stone { color: var(--gold); font-weight: 700; font-family: Georgia, serif; text-shadow: 0 1px 0 #000; }
+.winner-banner { text-align: center; padding: 8px 12px; background: #3d3218; color: var(--gold); border-bottom: 1px solid var(--gold-2); }
+.panel.winner { border-color: var(--gold); }
+progress { width: 140px; height: 10px; accent-color: var(--gold-2); vertical-align: middle; }
+@media (max-width: 860px) { progress { width: 70px; } }

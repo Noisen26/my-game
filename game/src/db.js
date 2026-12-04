@@ -155,6 +155,11 @@ export function openDb(file) {
   addColumn('movements', 'target_owner', 'INTEGER');
   // Fractional troop regrowth of camps, carried over between settles.
   addColumn('villages', 'camp_regen', "TEXT NOT NULL DEFAULT '{}'");
+  // Runstenar and the glory they earn.
+  addColumn('villages', 'is_stone', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('villages', 'stone_big', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('users', 'glory', 'REAL NOT NULL DEFAULT 0');
+  addColumn('alliances', 'glory', 'REAL NOT NULL DEFAULT 0');
   db.exec(`CREATE INDEX IF NOT EXISTS movements_home ON movements(home_id, kind);
            CREATE INDEX IF NOT EXISTS alliance_invites_user ON alliance_invites(user_id);
            CREATE INDEX IF NOT EXISTS users_alliance ON users(alliance_id);`);

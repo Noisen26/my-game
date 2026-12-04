@@ -115,6 +115,11 @@ test('hostile input gets clean errors, never a 500', async () => {
   const map = await call('GET', '/api/map?x=0&y=0&r=100000', null, cookie);
   assert.equal(map.status, 200);
   assert.ok(map.data.tiles.length <= 15 * 15 * 4 + 200);
+  // The race for glory is open to every player.
+  const glory = await call('GET', '/api/glory', null, cookie);
+  assert.equal(glory.status, 200);
+  assert.equal(glory.data.risen, false);
+  assert.ok(glory.data.riseAt > Date.now());
   // Camp strength is published for the client.
   assert.ok((await call('GET', '/api/rules')).data.campUnits[1].spear > 0);
 });

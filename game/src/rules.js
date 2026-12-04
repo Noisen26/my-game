@@ -371,6 +371,31 @@ export function campLevelAt(x, y) {
   return r < 0.55 ? 1 : r < 0.85 ? 2 : 3;
 }
 
+// --- Runstenar: the goal of a season --------------------------------------------------------
+// Some way into the season, rune stones rise on the map, guarded by draugar. Whoever holds a stone
+// carves runes into it and earns glory (ära) for their fölag every hour. First to the goal wins.
+export const STONE = {
+  guards: { spear: 400, axe: 150, archer: 200, berserker: 40 },
+  wall: 10,
+  regenPerHour: 0.05, // the draugar regroup slowly while nobody holds the stone
+  gloryPerHour: 1,
+  bigGloryPerHour: 2, // the great stone in the middle of the world
+  names: ['Korpstenen', 'Ulvstenen', 'Ormstenen', 'Björnstenen', 'Örnstenen', 'Hjortstenen', 'Galtstenen', 'Valstenen'],
+  bigName: 'Världsstenen',
+};
+
+/** Where the stones should stand: one in the middle and a ring around it (the engine moves each to the nearest free tile). */
+export function stoneSites(mapRadius) {
+  const count = mapRadius >= 20 ? 8 : 6;
+  const r = Math.max(4, Math.round(mapRadius * 0.5));
+  const sites = [{ x: 0, y: 0, name: STONE.bigName, big: true }];
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + 0.3;
+    sites.push({ x: Math.round(Math.cos(a) * r), y: Math.round(Math.sin(a) * r), name: STONE.names[i], big: false });
+  }
+  return sites;
+}
+
 export const CAMP = {
   // Weak guards on rich stores: camps are meant to be worth raiding with a modest army.
   units: (level) => ({ spear: 4 * level * level, axe: 2 * level * level, archer: level * level }),
