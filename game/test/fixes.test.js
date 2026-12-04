@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.js';
 import { createGame } from '../src/engine.js';
-import { terrainAt, storageCapacity, buildCost } from '../src/rules.js';
+import { terrainAt, storageCapacity, buildCost, CAMP } from '../src/rules.js';
 
 const HOUR = 3600_000;
 
@@ -85,7 +85,8 @@ test('camps keep regrowing even when visited every few minutes', () => {
   game.db.prepare('DELETE FROM units WHERE village_id = ?').run(camp.id);
   for (let i = 0; i < 60; i++) { advance(10 * 60_000); game.settle(camp.id, Date.UTC(2026, 0, 1) + (i + 1) * 10 * 60_000); }
   const have = game._internal.homeUnits(camp.id);
-  assert.deepEqual([have.spear, have.axe, have.archer], [10, 4, 3]);
+  const full = CAMP.units(1);
+  assert.deepEqual([have.spear, have.axe, have.archer], [full.spear, full.axe, full.archer]);
 });
 
 test('own troops stationed in the target stay out of your attack and scouting', () => {

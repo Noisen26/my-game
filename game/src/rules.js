@@ -97,9 +97,9 @@ export const UNITS = {
     desc: 'Kärnan i varje anfall.',
   },
   archer: {
-    name: 'Bågskytt', at: 'yard', atk: 30, def: 35, speed: 5, carry: 30, upkeep: 1,
-    cost: [120, 50, 70, 40], time: 840, req: { yard: 3, smithy: 3 },
-    desc: 'Duger både till anfall och försvar.',
+    name: 'Bågskytt', at: 'yard', atk: 25, def: 42, speed: 5, carry: 30, upkeep: 1,
+    cost: [100, 50, 60, 30], time: 720, req: { yard: 3, smithy: 3 },
+    desc: 'Duger både till anfall och försvar, men är inte bäst på någotdera.',
   },
   scout: {
     name: 'Spejare', at: 'yard', atk: 0, def: 5, speed: 16, carry: 0, upkeep: 1,
@@ -107,14 +107,14 @@ export const UNITS = {
     desc: 'Smyger in och räknar råvaror, trupper och byggnader. Strider inte.',
   },
   rider: {
-    name: 'Ryttare', at: 'stable', atk: 60, def: 30, speed: 14, carry: 90, upkeep: 2,
-    cost: [250, 180, 220, 90], time: 1500, req: { stable: 1 },
+    name: 'Ryttare', at: 'stable', atk: 60, def: 25, speed: 14, carry: 90, upkeep: 2,
+    cost: [180, 130, 160, 60], time: 1200, req: { stable: 1 },
     desc: 'Snabb och bär mycket. Perfekt för plundring.',
   },
   berserker: {
-    name: 'Bärsärk', at: 'yard', atk: 110, def: 25, speed: 5, carry: 30, upkeep: 3,
-    cost: [300, 200, 420, 150], time: 2400, req: { yard: 10, smithy: 10 },
-    desc: 'Fruktad elitkrigare. Enormt anfall, svagt försvar.',
+    name: 'Bärsärk', at: 'yard', atk: 120, def: 20, speed: 5, carry: 40, upkeep: 2,
+    cost: [240, 160, 330, 120], time: 1800, req: { yard: 8, smithy: 8 },
+    desc: 'Fruktad elitkrigare. Mest anfall per råvara och per föda, men svagt försvar.',
   },
   settler: {
     name: 'Nybyggare', at: 'thing', atk: 0, def: 10, speed: 5, carry: 0, upkeep: 1,
@@ -184,7 +184,7 @@ const roundTo5 = (n) => Math.max(5, Math.round(n / 5) * 5);
 
 /** Resources needed to build `type` up to `level`. */
 export function buildCost(type, level) {
-  const f = 1.28 ** (level - 1);
+  const f = 1.3 ** (level - 1);
   return Object.fromEntries(RESOURCES.map((r, i) => [r, roundTo5(BUILDINGS[type].cost[i] * f)]));
 }
 
@@ -197,7 +197,8 @@ export function buildTime(type, level, hallLevel) {
 /** Resources per hour from a production building at `level` (speed 1, no bonus). */
 export function production(level) {
   if (level <= 0) return 6;
-  return Math.round(10 + 12 * level * 1.17 ** level);
+  // Grows a little slower than building costs, so each new level takes longer to pay for itself.
+  return Math.round(10 + 14 * level * 1.13 ** level);
 }
 
 export function storageCapacity(level) {
@@ -267,7 +268,9 @@ export function upkeep(units) {
  * Returns losses as fractions so the caller can apply them per stack.
  *
  * attack: the loser is wiped out; the winner loses (weaker/stronger)^1.5.
- * raid:   both sides lose part; with p = (weaker/stronger)^1.5, the winner loses p/(1+p), the loser 1/(1+p).
+ * raid:   both sides lose part; with p = (weaker/stronger)^1.5, the winner loses p/(2(1+p)), the loser 1/(1+p).
+ *         Raiders grab what they can and leave, so they lose about half as much as in an attack,
+ *         but they never wipe out the defenders and never conquer.
  */
 export function battle({ attackers, defenders, wallLevel = 0, defenderClan, mode }) {
   const atk = attackers.reduce((s, st) => s + UNITS[st.type].atk * st.count * (CLANS[st.clan]?.atk ?? 1), 0);
@@ -283,7 +286,7 @@ export function battle({ attackers, defenders, wallLevel = 0, defenderClan, mode
 
   let winnerLoss, loserLoss;
   if (mode === 'raid') {
-    winnerLoss = p / (1 + p);
+    winnerLoss = p / (1 + p) / 2;
     loserLoss = 1 / (1 + p);
   } else {
     winnerLoss = p;
@@ -369,6 +372,7 @@ export function campLevelAt(x, y) {
 }
 
 export const CAMP = {
-  units: (level) => ({ spear: 10 * level * level, axe: 4 * level * level, archer: 3 * level * level }),
-  buildings: (level) => ({ wall: level * 2, storehouse: 2 + level * 2, lumber: level * 3, quarry: level * 3, mine: level * 3, farm: level * 3, cellar: 0 }),
+  // Weak guards on rich stores: camps are meant to be worth raiding with a modest army.
+  units: (level) => ({ spear: 4 * level * level, axe: 2 * level * level, archer: level * level }),
+  buildings: (level) => ({ wall: level * 2, storehouse: 2 + level * 2, lumber: level * 4, quarry: level * 4, mine: level * 4, farm: level * 4, cellar: 0 }),
 };

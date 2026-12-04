@@ -266,3 +266,18 @@ test('travel time follows distance and speed', () => {
   assert.equal(travelTime(6, 6), HOUR);
   assert.equal(travelTime(12, 6), 2 * HOUR);
 });
+
+test('balance: raids cost less than attacks, later levels pay back slower, units have a niche', async () => {
+  const { battle: fight, buildCost: cost, production: prod, UNITS: U } = await import('../src/rules.js');
+  const args = { attackers: [{ type: 'axe', count: 30, clan: 'svear' }], defenders: [{ type: 'spear', count: 10, clan: 'svear' }], wallLevel: 0, defenderClan: 'svear' };
+  const raid = fight({ ...args, mode: 'raid' });
+  const attack = fight({ ...args, mode: 'attack' });
+  assert.ok(raid.attackerLoss < attack.attackerLoss);
+  assert.ok(raid.defenderLoss < attack.defenderLoss);
+  const payback = (l) => Object.values(cost('lumber', l)).reduce((a, b) => a + b, 0) / (prod(l) - prod(l - 1));
+  assert.ok(payback(20) > 3 * payback(1));
+  const per = (u, stat) => U[u][stat] / U[u].cost.reduce((a, b) => a + b, 0);
+  assert.ok(per('berserker', 'atk') > per('axe', 'atk'), 'berserkers are the best attackers per resource');
+  assert.ok(per('spear', 'def') > per('archer', 'def'), 'spears are the best defenders per resource');
+  assert.ok(U.rider.carry / U.rider.cost.reduce((a, b) => a + b, 0) > per('axe', 'carry'), 'riders carry the most');
+});
