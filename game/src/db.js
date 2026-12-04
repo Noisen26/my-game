@@ -1,0 +1,113 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export function openDb(file) {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      pass TEXT NOT NULL,
+      clan TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      protected_until INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expires_at INTEGER NOT NULL
+    );
+
+    -- user_id NULL means an NPC camp (Rövarläger).
+    CREATE TABLE IF NOT EXISTS villages (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      name TEXT NOT NULL,
+      x INTEGER NOT NULL,
+      y INTEGER NOT NULL,
+      wood REAL NOT NULL,
+      stone REAL NOT NULL,
+      iron REAL NOT NULL,
+      food REAL NOT NULL,
+      updated_at INTEGER NOT NULL,
+      npc_level INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (x, y)
+    );
+    CREATE INDEX IF NOT EXISTS villages_user ON villages(user_id);
+
+    CREATE TABLE IF NOT EXISTS buildings (
+      village_id INTEGER NOT NULL REFERENCES villages(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      level INTEGER NOT NULL,
+      PRIMARY KEY (village_id, type)
+    );
+
+    -- Troops standing in village_id that belong to (and are fed by) home_id.
+    CREATE TABLE IF NOT EXISTS units (
+      village_id INTEGER NOT NULL REFERENCES villages(id) ON DELETE CASCADE,
+      home_id INTEGER NOT NULL REFERENCES villages(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      count INTEGER NOT NULL,
+      PRIMARY KEY (village_id, home_id, type)
+    );
+    CREATE INDEX IF NOT EXISTS units_home ON units(home_id);
+
+    CREATE TABLE IF NOT EXISTS build_queue (
+      id INTEGER PRIMARY KEY,
+      village_id INTEGER NOT NULL REFERENCES villages(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      level INTEGER NOT NULL,
+      starts_at INTEGER NOT NULL,
+      ends_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS build_queue_end ON build_queue(ends_at);
+
+    CREATE TABLE IF NOT EXISTS train_queue (
+      id INTEGER PRIMARY KEY,
+      village_id INTEGER NOT NULL REFERENCES villages(id) ON DELETE CASCADE,
+      building TEXT NOT NULL,
+      type TEXT NOT NULL,
+      remaining INTEGER NOT NULL,
+      each_ms INTEGER NOT NULL,
+      next_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS train_queue_next ON train_queue(next_at);
+
+    -- kind: attack, raid, scout, reinforce, return, trade, trade_return.
+    -- home_id is the village that owns (and feeds) the units on the move.
+    CREATE TABLE IF NOT EXISTS movements (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL,
+      from_id INTEGER NOT NULL,
+      to_id INTEGER NOT NULL,
+      home_id INTEGER NOT NULL,
+      units TEXT NOT NULL DEFAULT '{}',
+      cargo TEXT NOT NULL DEFAULT '{}',
+      started_at INTEGER NOT NULL,
+      arrives_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS movements_arrive ON movements(arrives_at);
+    CREATE INDEX IF NOT EXISTS movements_from ON movements(from_id);
+    CREATE INDEX IF NOT EXISTS movements_to ON movements(to_id);
+
+    CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      read INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at);
+  `);
+  return db;
+}

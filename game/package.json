@@ -1,0 +1,17 @@
+{
+  "name": "runriket",
+  "version": "0.1.0",
+  "description": "Runriket: ett webbaserat strategispel i realtid i nordisk vikingatid.",
+  "type": "module",
+  "main": "src/server.js",
+  "private": true,
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "SPEED=50 node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,326 @@
+// All game data and formulas. Pure functions only: no database, no clock.
+// Every duration here is in milliseconds at speed 1; callers divide by the game speed.
+
+export const RESOURCES = ['wood', 'stone', 'iron', 'food'];
+
+export const RESOURCE_NAMES = { wood: 'Timmer', stone: 'Sten', iron: 'Järn', food: 'Föda' };
+
+export const CLANS = {
+  svear: {
+    name: 'Svear',
+    perk: 'Sköldmur',
+    desc: 'Alla trupper får +15 % försvar och palissaden ger dubbelt grundförsvar. För den som vill bygga och hålla.',
+    atk: 1, def: 1.15, speed: 1, carry: 1, wallFlat: 2,
+  },
+  danir: {
+    name: 'Danir',
+    perk: 'Härnadståg',
+    desc: 'Alla trupper får +12 % anfall och tränas 10 % snabbare. För den som vill slå först.',
+    atk: 1.12, def: 1, speed: 1, carry: 1, wallFlat: 1, train: 0.9,
+  },
+  norrmaen: {
+    name: 'Norrmän',
+    perk: 'Sjöfarare',
+    desc: 'Trupper och köpmän rör sig 20 % snabbare och bär 25 % mer. För plundrare och handelsmän.',
+    atk: 1, def: 1, speed: 1.2, carry: 1.25, wallFlat: 1,
+  },
+};
+
+// cost: resources for level 1. time: seconds for level 1 at speed 1. req: buildings needed first.
+export const BUILDINGS = {
+  hall: {
+    name: 'Långhus', max: 20, cost: [70, 60, 40, 30], time: 300, req: {},
+    desc: 'Hövdingens säte. Varje nivå gör allt byggande snabbare och låser upp nya byggnader.',
+  },
+  lumber: {
+    name: 'Huggarläger', max: 20, cost: [40, 60, 40, 20], time: 120, req: {}, produces: 'wood',
+    desc: 'Fäller timmer i skogarna runt byn.',
+  },
+  quarry: {
+    name: 'Stenbrott', max: 20, cost: [60, 40, 50, 20], time: 130, req: {}, produces: 'stone',
+    desc: 'Bryter sten ur berget.',
+  },
+  mine: {
+    name: 'Järngruva', max: 20, cost: [70, 60, 30, 25], time: 150, req: {}, produces: 'iron',
+    desc: 'Myrmalm och gruvjärn till vapen och verktyg.',
+  },
+  farm: {
+    name: 'Gård', max: 20, cost: [60, 70, 50, 10], time: 110, req: {}, produces: 'food',
+    desc: 'Korn, boskap och fiske. Föda behövs för att hålla trupper vid liv.',
+  },
+  storehouse: {
+    name: 'Förråd', max: 20, cost: [100, 90, 60, 20], time: 200, req: {},
+    desc: 'Bestämmer hur mycket av varje råvara byn kan lagra.',
+  },
+  cellar: {
+    name: 'Jordkällare', max: 10, cost: [40, 50, 30, 20], time: 150, req: {},
+    desc: 'Gömmer en del av varje råvara så att plundrare inte hittar den.',
+  },
+  wall: {
+    name: 'Palissad', max: 20, cost: [120, 200, 80, 40], time: 500, req: { hall: 2 },
+    desc: 'En vall av spetsade stockar. Ger grundförsvar och förstärker alla försvarare.',
+  },
+  yard: {
+    name: 'Övningsplats', max: 20, cost: [180, 140, 160, 60], time: 600, req: { hall: 3 },
+    desc: 'Här tränas fotfolk. Högre nivå tränar snabbare.',
+  },
+  smithy: {
+    name: 'Smedja', max: 20, cost: [220, 180, 240, 80], time: 700, req: { hall: 3, yard: 1 },
+    desc: 'Smider vapen. Låser upp bättre krigare.',
+  },
+  stable: {
+    name: 'Stall', max: 20, cost: [260, 180, 280, 90], time: 900, req: { hall: 5, smithy: 3 },
+    desc: 'Hästar för ryttare. Högre nivå tränar snabbare.',
+  },
+  market: {
+    name: 'Marknad', max: 20, cost: [160, 140, 100, 60], time: 600, req: { hall: 3, storehouse: 2 },
+    desc: 'Varje nivå ger en köpman som kan frakta råvaror till andra byar.',
+  },
+};
+
+export const BUILDING_ORDER = Object.keys(BUILDINGS);
+
+// atk/def per unit, speed in tiles per hour, carry in resources, upkeep in food per hour.
+export const UNITS = {
+  spear: {
+    name: 'Spjutbärare', at: 'yard', atk: 15, def: 40, speed: 6, carry: 40, upkeep: 1,
+    cost: [90, 60, 40, 30], time: 600, req: { yard: 1 },
+    desc: 'Billig och stadig i försvar.',
+  },
+  axe: {
+    name: 'Yxkämpe', at: 'yard', atk: 45, def: 20, speed: 6, carry: 50, upkeep: 1,
+    cost: [100, 80, 110, 40], time: 780, req: { yard: 1, smithy: 1 },
+    desc: 'Kärnan i varje anfall.',
+  },
+  archer: {
+    name: 'Bågskytt', at: 'yard', atk: 30, def: 35, speed: 5, carry: 30, upkeep: 1,
+    cost: [120, 50, 70, 40], time: 840, req: { yard: 3, smithy: 3 },
+    desc: 'Duger både till anfall och försvar.',
+  },
+  scout: {
+    name: 'Spejare', at: 'yard', atk: 0, def: 5, speed: 16, carry: 0, upkeep: 1,
+    cost: [60, 40, 30, 20], time: 420, req: { yard: 2 },
+    desc: 'Smyger in och räknar råvaror, trupper och byggnader. Strider inte.',
+  },
+  rider: {
+    name: 'Ryttare', at: 'stable', atk: 60, def: 30, speed: 14, carry: 90, upkeep: 2,
+    cost: [250, 180, 220, 90], time: 1500, req: { stable: 1 },
+    desc: 'Snabb och bär mycket. Perfekt för plundring.',
+  },
+  berserker: {
+    name: 'Bärsärk', at: 'yard', atk: 110, def: 25, speed: 5, carry: 30, upkeep: 3,
+    cost: [300, 200, 420, 150], time: 2400, req: { yard: 10, smithy: 10 },
+    desc: 'Fruktad elitkrigare. Enormt anfall, svagt försvar.',
+  },
+};
+
+export const UNIT_ORDER = Object.keys(UNITS);
+
+export const START_BUILDINGS = { hall: 1, lumber: 1, quarry: 1, mine: 1, farm: 1, storehouse: 1 };
+export const START_RESOURCES = 600;
+
+export const MERCHANT_CARRY = 500;
+export const MERCHANT_SPEED = 12;
+
+// Terrain gives the village on that tile +15 % of one resource. Lakes cannot be settled.
+export const TERRAIN = {
+  meadow: { name: 'Äng', bonus: 'food' },
+  forest: { name: 'Skog', bonus: 'wood' },
+  hills: { name: 'Kullar', bonus: 'stone' },
+  mountain: { name: 'Fjäll', bonus: 'iron' },
+  lake: { name: 'Sjö', bonus: null },
+};
+export const TERRAIN_BONUS = 1.15;
+
+const roundTo5 = (n) => Math.max(5, Math.round(n / 5) * 5);
+
+/** Resources needed to build `type` up to `level`. */
+export function buildCost(type, level) {
+  const f = 1.28 ** (level - 1);
+  return Object.fromEntries(RESOURCES.map((r, i) => [r, roundTo5(BUILDINGS[type].cost[i] * f)]));
+}
+
+/** Build time in ms at speed 1, shortened by the village's Långhus. */
+export function buildTime(type, level, hallLevel) {
+  const base = BUILDINGS[type].time * 1000 * 1.38 ** (level - 1);
+  return Math.round(base / (1 + 0.07 * Math.max(0, hallLevel - 1)));
+}
+
+/** Resources per hour from a production building at `level` (speed 1, no bonus). */
+export function production(level) {
+  if (level <= 0) return 6;
+  return Math.round(10 + 12 * level * 1.17 ** level);
+}
+
+export function storageCapacity(level) {
+  return Math.round(800 * 1.3 ** level);
+}
+
+export function hiddenByCellar(level) {
+  return level <= 0 ? 0 : Math.round(100 * 1.35 ** level);
+}
+
+export function wallBonus(level, clan) {
+  return {
+    multiplier: 1 + 0.035 * level,
+    flat: 15 * level * (CLANS[clan]?.wallFlat ?? 1),
+  };
+}
+
+export function unitCost(type, count = 1) {
+  return Object.fromEntries(RESOURCES.map((r, i) => [r, UNITS[type].cost[i] * count]));
+}
+
+/** Training time for one unit, in ms at speed 1. */
+export function trainTime(type, buildingLevel, clan) {
+  const clanFactor = CLANS[clan]?.train ?? 1;
+  return Math.round(UNITS[type].time * 1000 * 0.93 ** Math.max(0, buildingLevel - 1) * clanFactor);
+}
+
+/** Which requirements in `req` are not met by `levels`. Returns [] when everything is met. */
+export function missingRequirements(req, levels) {
+  return Object.entries(req)
+    .filter(([b, lvl]) => (levels[b] ?? 0) < lvl)
+    .map(([b, lvl]) => ({ building: b, level: lvl }));
+}
+
+export function renown(levels) {
+  return Object.values(levels).reduce((a, b) => a + b, 0);
+}
+
+export function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** Speed of an army in tiles per hour: the slowest unit sets the pace. */
+export function armySpeed(units, clan) {
+  const speeds = Object.entries(units).filter(([, n]) => n > 0).map(([t]) => UNITS[t].speed);
+  if (!speeds.length) return 0;
+  return Math.min(...speeds) * (CLANS[clan]?.speed ?? 1);
+}
+
+/** Travel time in ms at speed 1. */
+export function travelTime(dist, tilesPerHour) {
+  return Math.max(1000, Math.round((dist / tilesPerHour) * 3600_000));
+}
+
+export function carryCapacity(units, clan) {
+  const sum = Object.entries(units).reduce((s, [t, n]) => s + UNITS[t].carry * n, 0);
+  return Math.floor(sum * (CLANS[clan]?.carry ?? 1));
+}
+
+export function upkeep(units) {
+  return Object.entries(units).reduce((s, [t, n]) => s + (UNITS[t]?.upkeep ?? 0) * n, 0);
+}
+
+/**
+ * Battle between attacking stacks and defending stacks.
+ * Each stack: { type, count, clan }. mode: 'attack' (fight to the end) or 'raid' (plunder and leave).
+ * Returns losses as fractions so the caller can apply them per stack.
+ *
+ * attack: the loser is wiped out; the winner loses (weaker/stronger)^1.5.
+ * raid:   both sides lose part; with p = (weaker/stronger)^1.5, the winner loses p/(1+p), the loser 1/(1+p).
+ */
+export function battle({ attackers, defenders, wallLevel = 0, defenderClan, mode }) {
+  const atk = attackers.reduce((s, st) => s + UNITS[st.type].atk * st.count * (CLANS[st.clan]?.atk ?? 1), 0);
+  const wall = wallBonus(wallLevel, defenderClan);
+  const unitDef = defenders.reduce((s, st) => s + UNITS[st.type].def * st.count * (CLANS[st.clan]?.def ?? 1), 0);
+  // Every village has a few armed farmers even without troops.
+  const def = (unitDef + wall.flat + 10) * wall.multiplier;
+
+  const attackerWins = atk > def;
+  const strong = Math.max(atk, def);
+  const weak = Math.min(atk, def);
+  const p = strong > 0 ? (weak / strong) ** 1.5 : 0;
+
+  let winnerLoss, loserLoss;
+  if (mode === 'raid') {
+    winnerLoss = p / (1 + p);
+    loserLoss = 1 / (1 + p);
+  } else {
+    winnerLoss = p;
+    loserLoss = 1;
+  }
+  return {
+    attack: Math.round(atk),
+    defense: Math.round(def),
+    attackerWins,
+    attackerLoss: attackerWins ? winnerLoss : loserLoss,
+    defenderLoss: attackerWins ? loserLoss : winnerLoss,
+  };
+}
+
+/** Apply a loss fraction to a units map; returns { survivors, lost }. */
+export function applyLosses(units, fraction) {
+  const survivors = {};
+  const lost = {};
+  for (const [t, n] of Object.entries(units)) {
+    const dead = fraction >= 1 ? n : Math.min(n, Math.round(n * fraction));
+    lost[t] = dead;
+    survivors[t] = n - dead;
+  }
+  return { survivors, lost };
+}
+
+/** Take up to `capacity` from `available`, spread as evenly as possible over the resources. */
+export function plunder(available, capacity) {
+  const take = Object.fromEntries(RESOURCES.map((r) => [r, 0]));
+  let left = Math.floor(capacity);
+  let open = RESOURCES.filter((r) => available[r] >= 1);
+  while (left > 0 && open.length) {
+    const share = Math.max(1, Math.floor(left / open.length));
+    for (const r of open) {
+      const room = Math.floor(available[r]) - take[r];
+      const t = Math.min(share, room, left);
+      take[r] += t;
+      left -= t;
+      if (left <= 0) break;
+    }
+    open = open.filter((r) => Math.floor(available[r]) - take[r] >= 1);
+  }
+  return take;
+}
+
+// --- Map generation -------------------------------------------------------------------------
+
+function hash2(x, y, seed) {
+  let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+
+function smoothNoise(x, y, seed, cell) {
+  const gx = Math.floor(x / cell), gy = Math.floor(y / cell);
+  const fx = (x - gx * cell) / cell, fy = (y - gy * cell) / cell;
+  const s = (t) => t * t * (3 - 2 * t);
+  const a = hash2(gx, gy, seed), b = hash2(gx + 1, gy, seed);
+  const c = hash2(gx, gy + 1, seed), d = hash2(gx + 1, gy + 1, seed);
+  const top = a + (b - a) * s(fx), bottom = c + (d - c) * s(fx);
+  return top + (bottom - top) * s(fy);
+}
+
+/** Terrain of a tile; the same coordinates always give the same terrain. */
+export function terrainAt(x, y) {
+  const elev = 0.7 * smoothNoise(x, y, 11, 7) + 0.3 * smoothNoise(x, y, 23, 3);
+  const wet = 0.7 * smoothNoise(x, y, 37, 8) + 0.3 * smoothNoise(x, y, 41, 3);
+  if (elev > 0.73) return 'mountain';
+  if (elev > 0.63) return 'hills';
+  if (wet > 0.66 && elev < 0.45) return 'lake';
+  if (wet > 0.5) return 'forest';
+  return 'meadow';
+}
+
+/** Whether an NPC camp (Rövarläger) sits on this tile, and how strong it is (0 = none). */
+export function campLevelAt(x, y) {
+  if (terrainAt(x, y) === 'lake') return 0;
+  if (Math.abs(x) < 3 && Math.abs(y) < 3) return 0;
+  if (hash2(x, y, 97) > 0.022) return 0;
+  const r = hash2(x, y, 101);
+  return r < 0.55 ? 1 : r < 0.85 ? 2 : 3;
+}
+
+export const CAMP = {
+  units: (level) => ({ spear: 10 * level * level, axe: 4 * level * level, archer: 3 * level * level }),
+  buildings: (level) => ({ wall: level * 2, storehouse: 2 + level * 2, lumber: level * 3, quarry: level * 3, mine: level * 3, farm: level * 3, cellar: 0 }),
+};

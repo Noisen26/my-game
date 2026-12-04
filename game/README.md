@@ -1,0 +1,64 @@
+# Runriket
+
+Ett webbaserat strategispel i realtid i nordisk vikingatid. Spelaren bygger upp sin gård, tränar krigare,
+plundrar rövarläger och andra hövdingar, handlar med grannar och försvarar sig bakom palissaden.
+Byn växer även när spelaren inte är inloggad.
+
+Det här är en spelbar prototyp. Den ligger i en egen mapp och delar ingen kod med resten av repot.
+
+## Kom igång
+
+Kräver Node.js 22.13 eller senare. Inga beroenden behöver installeras (servern använder Nodes inbyggda `http` och `node:sqlite`).
+
+```bash
+cd game
+npm start          # http://localhost:3100, normal hastighet
+npm run dev        # 50x hastighet och omstart vid ändringar, för att testa
+npm test           # 22 tester av regler, motor och API
+```
+
+| Miljövariabel | Standard | Betydelse |
+|---|---|---|
+| `PORT` | 3100 | Port för webbservern |
+| `SPEED` | 1 | Världens hastighet. 10 gör produktion, byggen, träning och resor tio gånger snabbare |
+| `DB_FILE` | `game/data/runriket.db` | SQLite-databasen med hela världen |
+| `MAP_RADIUS` | 40 | Kartan går från −40 till +40 på båda axlarna (81 × 81 rutor) |
+| `PROTECTION_HOURS` | 72 | Fridslöfte för nya spelare, före hastighet |
+| `COOKIE_SECURE` | av | Sätt `1` bakom HTTPS |
+
+## Vad som finns
+
+| | |
+|---|---|
+| **Konton** | Registrering och inloggning (scrypt), sessionscookie (HttpOnly, SameSite=Strict). |
+| **Tre klaner** | *Svear* (Sköldmur: +15 % försvar, dubbelt grundförsvar från palissaden), *Danir* (Härnadståg: +12 % anfall, 10 % snabbare träning), *Norrmän* (Sjöfarare: 20 % snabbare och 25 % mer last). |
+| **Byn** | Tolv byggnader: Långhus, Huggarläger, Stenbrott, Järngruva, Gård, Förråd, Jordkällare, Palissad, Övningsplats, Smedja, Stall och Marknad. Byggkrav, byggkö med två platser och möjlighet att avbryta det sista bygget. |
+| **Råvaror** | Timmer, sten, järn och föda produceras i realtid och begränsas av förrådet. Terrängen under byn ger +15 % av en råvara (skog → timmer, kullar → sten, fjäll → järn, äng → föda). |
+| **Trupper** | Spjutbärare, yxkämpe, bågskytt, spejare, ryttare och bärsärk med egna värden för anfall, försvar, fart, last och föda. Trupper äter föda; tar födan slut deserterar de. |
+| **Karta** | Genererad terräng med sjöar som inte kan bebos. Rövarläger i tre styrkor som fyller på sina trupper över tid. Nya spelare placeras i en växande ring runt mitten. |
+| **Uppdrag** | Plundra (kort strid, båda sidor förlorar en del), Anfall (förloraren utplånas), Spana (råvaror, trupper och byggnader) och Förstärk. Förstärkningar kan kallas hem eller skickas hem. |
+| **Strid** | Anfallsstyrka mot försvarsstyrka, där palissaden ger både grundförsvar och procent. Förlusterna följer styrkekvoten. Jordkällaren gömmer råvaror från plundrare. |
+| **Handel** | Marknaden ger köpmän som fraktar råvaror till andra spelares byar och sedan vänder hem. |
+| **Fridslöfte** | Nya spelare kan inte anfallas under de första 72 timmarna. Anfaller man själv en annan spelare bryts det. |
+| **Rapporter och topplista** | Stridsrapporter till båda sidor (och till den som har förstärkning i byn), spaningsrapporter, handel och svält. Topplista efter rykte (summan av byggnadsnivåer). |
+
+## Hur motorn fungerar
+
+- `src/rules.js` innehåller all speldata och alla formler som rena funktioner. Balansen ändras här.
+- `src/engine.js` håller världen i SQLite. En by lagrar sitt lager och tiden då det senast räknades fram. Lagret räknas upp först när något behöver det (en vy, ett bygge, en strid), så servern behöver inte uppdatera alla byar varje sekund.
+- Tidsstyrda händelser (färdiga byggen, tränade trupper, arméer som kommer fram) körs i strikt tidsordning. En strid ser därför världen som den såg ut i det ögonblick armén kom fram, även om servern har varit nere.
+- Servern kör händelserna varje sekund och före varje förfrågan. Allt sker i transaktioner.
+- Klienten (`public/`) är vanlig JavaScript utan byggsteg. Den räknar upp råvaror och nedräkningar lokalt och hämtar nytt läge när något blir klart.
+
+## Nästa steg
+
+Det här saknas för att prototypen ska kunna mäta sig med de stora spelen i genren:
+
+1. **Fler byar:** nybyggare som grundar nya gårdar, och erövring av andras byar.
+2. **Klaner och allianser:** gemensam chatt, diplomati och delade rapporter.
+3. **Meddelanden** mellan spelare.
+4. **Hjältar eller jarlar** med erfarenhet och utrustning.
+5. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
+6. **Rundor med slutmål:** en värld som tar slut när någon bygger färdigt ett monument, så att nya spelare kan börja på lika villkor.
+7. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
+8. **Egen grafik** i stället för emoji.
