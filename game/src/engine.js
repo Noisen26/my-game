@@ -532,6 +532,9 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     if (!attacker || !defender) return null;
     if (attacker.id === defender.id) return `${target.name} är din egen by.`;
     if (attacker.alliance_id && attacker.alliance_id === defender.alliance_id) return `${defender.name} är med i ditt fölag.`;
+    if (relationOf(attacker.alliance_id, defender.alliance_id)?.status === 'active' && relationOf(attacker.alliance_id, defender.alliance_id).kind === 'pact') {
+      return `${defender.name} hör till ett fölag ni har förbund med.`;
+    }
     return null;
   }
 
@@ -689,15 +692,18 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     returnArmy(target.id, home, att.survivors, loot, t);
 
     // Champions learn from every fight they survive; one that falls must be raised again.
+    // Battles between alliances at war teach twice as much.
+    const atWar = atWarUsers(home.user_id, target.user_id);
+    const xpFactor = atWar ? 2 : 1;
     if (units.hero) {
-      if (att.survivors.hero) heroGainXp(home.user_id, upkeep(defLost), t);
+      if (att.survivors.hero) heroGainXp(home.user_id, upkeep(defLost) * xpFactor, t);
       else heroFell(home.user_id, t, target);
     }
     for (const s of stacks.filter((st) => st.type === 'hero')) {
       const owner = getVillage(s.home_id)?.user_id;
       if (!owner) continue;
       if (defLost.hero && result.defenderLoss >= 0.5) heroFell(owner, t, target);
-      else heroGainXp(owner, upkeep(att.lost), t);
+      else heroGainXp(owner, upkeep(att.lost) * xpFactor, t);
     }
 
     const body = {
@@ -1033,6 +1039,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         const defender = getUser(target.user_id);
         const me = getUser(userId);
         if (me.alliance_id && me.alliance_id === defender.alliance_id) throw new GameError(`${defender.name} är med i ditt fölag.`);
+        if (inPact(me.alliance_id, defender.alliance_id)) throw new GameError(`${defender.name} hör till ett fölag ni har förbund med.`);
         // Rune stones are never protected: whoever holds one can be challenged.
         if (defender.protected_until > t && !target.is_stone) throw new GameError(`${defender.name} står under fridslöfte till ${new Date(defender.protected_until).toLocaleString('sv-SE')}.`);
         // Attacking another player ends your own protection.
@@ -1311,7 +1318,15 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     };
   }
 
-  function map(cx, cy, radius) {
+  function map(cx, cy, radius, userId = null) {
+    const mine = userId ? getUser(userId)?.alliance_id : null;
+    const kinds = new Map();
+    if (mine) {
+      for (const r of q("SELECT * FROM alliance_relations WHERE status = 'active' AND (a_id = ? OR b_id = ?)").all(mine, mine)) {
+        kinds.set(r.a_id === mine ? r.b_id : r.a_id, r.kind);
+      }
+    }
+    const relationKind = (allianceId) => kinds.get(allianceId) ?? null;
     const clampInt = (n, lo, hi, dflt) => (Number.isFinite(Number(n)) ? Math.min(hi, Math.max(lo, Math.trunc(Number(n)))) : dflt);
     radius = clampInt(radius, 1, 12, 7);
     cx = clampInt(cx, -mapRadius, mapRadius, 0);
@@ -1334,6 +1349,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
             id: v.id, name: v.name, owner: v.owner, clan: v.clan, renown: v.renown, camp: v.npc_level || 0,
             userId: v.user_id, alliance: v.tag, allianceId: v.alliance_id, capital: !!v.is_capital,
             stone: v.is_stone ? { glory: stoneRate(v), big: !!v.stone_big } : null,
+            relation: v.alliance_id ? relationKind(v.alliance_id) : null,
           } : null,
         });
       }
@@ -1546,6 +1562,190 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     return { ok: true };
   });
 
+  // --- Diplomacy -------------------------------------------------------------------------------
+
+  const pairOf = (x, y) => (x < y ? [x, y] : [y, x]);
+  function relationOf(x, y) {
+    if (!x || !y || x === y) return null;
+    const [a, b] = pairOf(x, y);
+    return q('SELECT * FROM alliance_relations WHERE a_id = ? AND b_id = ?').get(a, b) ?? null;
+  }
+  const inPact = (x, y) => {
+    const r = relationOf(x, y);
+    return !!r && r.kind === 'pact' && r.status === 'active';
+  };
+  function atWarUsers(u1, u2) {
+    const a = u1 ? getUser(u1)?.alliance_id : null;
+    const b = u2 ? getUser(u2)?.alliance_id : null;
+    const r = relationOf(a, b);
+    return !!r && r.kind === 'war' && r.status === 'active';
+  }
+  const allianceByTag = (tag) => {
+    const a = q('SELECT * FROM alliances WHERE tag = ?').get(cleanPlayerText(tag).replace(/ /g, ''));
+    if (!a) throw new GameError('Det finns inget fölag med den förkortningen.');
+    return a;
+  };
+  const membersOf = (allianceId) => q('SELECT id FROM users WHERE alliance_id = ?').all(allianceId).map((r) => r.id);
+  const leaderOf = (allianceId) => q("SELECT id FROM users WHERE alliance_id = ? AND alliance_role = 'leader'").get(allianceId)?.id;
+  const tellAlliance = (allianceId, title, body) => {
+    for (const id of membersOf(allianceId)) report(id, clock(), 'diplomacy', title, body);
+  };
+  const label = (a) => `${a.name} [${a.tag}]`;
+
+  const proposePact = (userId, tag) => tx(() => {
+    const me = requireLeader(userId);
+    const other = allianceByTag(tag);
+    if (other.id === me.alliance_id) throw new GameError('Det är ditt eget fölag.');
+    const mine = q('SELECT * FROM alliances WHERE id = ?').get(me.alliance_id);
+    const r = relationOf(mine.id, other.id);
+    if (r?.kind === 'pact' && r.status === 'active') throw new GameError(`Ni har redan förbund med ${label(other)}.`);
+    if (r?.kind === 'pact' && r.status === 'proposed') {
+      if (r.proposer_id === mine.id) throw new GameError(`Ni väntar redan på svar från ${label(other)}.`);
+      return answerPactInner(me, other, true);
+    }
+    const [a, b] = pairOf(mine.id, other.id);
+    q(`INSERT INTO alliance_relations (a_id, b_id, kind, status, proposer_id, created_at) VALUES (?, ?, 'pact', 'proposed', ?, ?)
+       ON CONFLICT (a_id, b_id) DO UPDATE SET kind = 'pact', status = 'proposed', proposer_id = excluded.proposer_id, created_at = excluded.created_at`)
+      .run(a, b, mine.id, clock());
+    const leader = leaderOf(other.id);
+    if (leader) report(leader, clock(), 'diplomacy', `${label(mine)} föreslår förbund`, { proposal: { id: mine.id, name: mine.name, tag: mine.tag }, war: r?.kind === 'war' });
+    return { ok: true };
+  });
+
+  function answerPactInner(me, other, accept) {
+    const mine = q('SELECT * FROM alliances WHERE id = ?').get(me.alliance_id);
+    const r = relationOf(mine.id, other.id);
+    if (!r || r.kind !== 'pact' || r.status !== 'proposed' || r.proposer_id === mine.id) throw new GameError('Förslaget hittades inte.', 404);
+    const [a, b] = pairOf(mine.id, other.id);
+    if (!accept) {
+      q('DELETE FROM alliance_relations WHERE a_id = ? AND b_id = ?').run(a, b);
+      const leader = leaderOf(other.id);
+      if (leader) report(leader, clock(), 'diplomacy', `${label(mine)} avböjde förbundet`, { info: true });
+      return { ok: true };
+    }
+    q("UPDATE alliance_relations SET status = 'active', created_at = ? WHERE a_id = ? AND b_id = ?").run(clock(), a, b);
+    tellAlliance(mine.id, `Förbund med ${label(other)}`, { pact: { name: other.name, tag: other.tag } });
+    tellAlliance(other.id, `Förbund med ${label(mine)}`, { pact: { name: mine.name, tag: mine.tag } });
+    return { ok: true };
+  }
+
+  const answerPact = (userId, otherId, accept) => tx(() => {
+    const me = requireLeader(userId);
+    const other = q('SELECT * FROM alliances WHERE id = ?').get(Number(otherId));
+    if (!other) throw new GameError('Förslaget hittades inte.', 404);
+    return answerPactInner(me, other, !!accept);
+  });
+
+  const declareWar = (userId, tag) => tx(() => {
+    const me = requireLeader(userId);
+    const other = allianceByTag(tag);
+    if (other.id === me.alliance_id) throw new GameError('Det är ditt eget fölag.');
+    const mine = q('SELECT * FROM alliances WHERE id = ?').get(me.alliance_id);
+    const r = relationOf(mine.id, other.id);
+    if (r?.kind === 'war') throw new GameError(`Ni är redan i krig med ${label(other)}.`);
+    const [a, b] = pairOf(mine.id, other.id);
+    q(`INSERT INTO alliance_relations (a_id, b_id, kind, status, proposer_id, created_at) VALUES (?, ?, 'war', 'active', ?, ?)
+       ON CONFLICT (a_id, b_id) DO UPDATE SET kind = 'war', status = 'active', proposer_id = excluded.proposer_id, created_at = excluded.created_at`)
+      .run(a, b, mine.id, clock());
+    tellAlliance(mine.id, `Krig mot ${label(other)}`, { war: { name: other.name, tag: other.tag }, declared: true });
+    tellAlliance(other.id, `${label(mine)} har förklarat krig`, { war: { name: mine.name, tag: mine.tag }, declared: false });
+    return { ok: true };
+  });
+
+  /** End a pact, call off a proposal, or make peace. */
+  const endRelation = (userId, otherId) => tx(() => {
+    const me = requireLeader(userId);
+    const other = q('SELECT * FROM alliances WHERE id = ?').get(Number(otherId));
+    const r = other && relationOf(me.alliance_id, other.id);
+    if (!r) throw new GameError('Det finns inget att avsluta.', 404);
+    const mine = q('SELECT * FROM alliances WHERE id = ?').get(me.alliance_id);
+    q('DELETE FROM alliance_relations WHERE a_id = ? AND b_id = ?').run(r.a_id, r.b_id);
+    if (r.status === 'active') {
+      const what = r.kind === 'war' ? 'Fred' : 'Förbundet upphör';
+      tellAlliance(mine.id, `${what}: ${label(other)}`, { ended: r.kind, with: { name: other.name, tag: other.tag } });
+      tellAlliance(other.id, `${what}: ${label(mine)}`, { ended: r.kind, with: { name: mine.name, tag: mine.tag } });
+    }
+    return { ok: true };
+  });
+
+  function relationsView(allianceId) {
+    return q('SELECT * FROM alliance_relations WHERE a_id = ? OR b_id = ? ORDER BY created_at DESC').all(allianceId, allianceId).map((r) => {
+      const otherId = r.a_id === allianceId ? r.b_id : r.a_id;
+      const o = q('SELECT id, name, tag FROM alliances WHERE id = ?').get(otherId);
+      return { alliance: o, kind: r.kind, status: r.status, incoming: r.status === 'proposed' && r.proposer_id !== allianceId, since: r.created_at };
+    });
+  }
+
+  // --- Shared reports and the forum ----------------------------------------------------------
+
+  function allianceReports(userId) {
+    const u = allianceOf(userId);
+    return q(`SELECT r.id, r.kind, r.title, r.created_at, u.name AS member FROM reports r JOIN users u ON u.id = r.user_id
+              WHERE u.alliance_id = ? AND r.kind IN ('battle', 'scout') ORDER BY r.created_at DESC, r.id DESC LIMIT 60`).all(u.alliance_id);
+  }
+
+  function readAllianceReport(userId, id) {
+    const u = allianceOf(userId);
+    const r = q(`SELECT r.*, u.name AS member FROM reports r JOIN users u ON u.id = r.user_id
+                 WHERE r.id = ? AND u.alliance_id = ? AND r.kind IN ('battle', 'scout')`).get(Number(id), u.alliance_id);
+    if (!r) throw new GameError('Rapporten hittades inte.', 404);
+    return { id: r.id, kind: r.kind, title: r.title, created_at: r.created_at, member: r.member, body: parse(r.body), shared: true };
+  }
+
+  const POSTS_PER_MINUTE = 6;
+  function forumGuard(u, t) {
+    const recent = q('SELECT COUNT(*) AS n FROM forum_posts WHERE author_id = ? AND created_at > ?').get(u.id, t - 60_000).n;
+    if (recent >= POSTS_PER_MINUTE) throw new GameError('Du skriver för fort. Vänta en stund.', 429);
+  }
+
+  function forumThreads(userId) {
+    const u = allianceOf(userId);
+    return q(`SELECT t.id, t.title, t.created_at, t.updated_at, u.name AS author,
+                (SELECT COUNT(*) FROM forum_posts p WHERE p.thread_id = t.id) AS posts
+              FROM forum_threads t LEFT JOIN users u ON u.id = t.author_id
+              WHERE t.alliance_id = ? ORDER BY t.updated_at DESC LIMIT 100`).all(u.alliance_id);
+  }
+
+  function forumThread(userId, id) {
+    const u = allianceOf(userId);
+    const t = q('SELECT * FROM forum_threads WHERE id = ? AND alliance_id = ?').get(Number(id), u.alliance_id);
+    if (!t) throw new GameError('Tråden hittades inte.', 404);
+    const posts = q(`SELECT p.id, p.body, p.created_at, u.name AS author FROM forum_posts p LEFT JOIN users u ON u.id = p.author_id
+                     WHERE p.thread_id = ? ORDER BY p.created_at, p.id LIMIT 500`).all(t.id);
+    return { id: t.id, title: t.title, posts, canDelete: u.alliance_role === 'leader' };
+  }
+
+  const createThread = (userId, { title, body } = {}) => tx(() => {
+    const u = allianceOf(userId);
+    const t = clock();
+    forumGuard(u, t);
+    title = cleanText(title, 100, 'en rubrik');
+    body = cleanText(body, 5000, 'ett inlägg', true);
+    const id = Number(q('INSERT INTO forum_threads (alliance_id, title, author_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+      .run(u.alliance_id, title, u.id, t, t).lastInsertRowid);
+    q('INSERT INTO forum_posts (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)').run(id, u.id, body, t);
+    return { id };
+  });
+
+  const replyThread = (userId, threadId, body) => tx(() => {
+    const u = allianceOf(userId);
+    const th = q('SELECT * FROM forum_threads WHERE id = ? AND alliance_id = ?').get(Number(threadId), u.alliance_id);
+    if (!th) throw new GameError('Tråden hittades inte.', 404);
+    const t = clock();
+    forumGuard(u, t);
+    body = cleanText(body, 5000, 'ett inlägg', true);
+    q('INSERT INTO forum_posts (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)').run(th.id, u.id, body, t);
+    q('UPDATE forum_threads SET updated_at = ? WHERE id = ?').run(t, th.id);
+    return { ok: true };
+  });
+
+  const deleteThread = (userId, threadId) => tx(() => {
+    const u = requireLeader(userId);
+    const r = q('DELETE FROM forum_threads WHERE id = ? AND alliance_id = ?').run(Number(threadId), u.alliance_id);
+    if (!r.changes) throw new GameError('Tråden hittades inte.', 404);
+    return { ok: true };
+  });
+
   const renownOfUser = (id) => q('SELECT COALESCE(SUM(b.level), 0) AS n FROM buildings b JOIN villages v ON v.id = b.village_id WHERE v.user_id = ?').get(id).n;
 
   function allianceView(userId) {
@@ -1560,7 +1760,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       }));
     const pending = q('SELECT u.name FROM alliance_invites i JOIN users u ON u.id = i.user_id WHERE i.alliance_id = ?').all(a.id).map((r) => r.name);
     return {
-      alliance: { id: a.id, name: a.name, tag: a.tag, description: a.description, members, pending, role: u.alliance_role },
+      alliance: { id: a.id, name: a.name, tag: a.tag, description: a.description, members, pending, role: u.alliance_role, relations: relationsView(a.id) },
       invites,
     };
   }
@@ -1739,6 +1939,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     build, cancelBuild, train, sendTroops, sendResources, returnTroops, renameVillage,
     villageState, me, map, ranking, reports, readReport, deleteReport, gloryView, hallOfFame,
     heroView, heroSkill, reviveHero, overview,
+    proposePact, answerPact, declareWar, endRelation, allianceReports, readAllianceReport,
+    forumThreads, forumThread, createThread, replyThread, deleteThread,
     // Exposed for tests.
     _internal: { getVillage, levelsOf, homeUnits, upkeepOf, slotsOf, getHero },
   };

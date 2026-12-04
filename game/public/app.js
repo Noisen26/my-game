@@ -23,6 +23,11 @@ const S = {
   hero: null,
   overview: null,
   fame: null,
+  allianceSub: 'members',
+  shared: null, // shared alliance reports
+  sharedReport: null,
+  forum: null,
+  thread: null,
   rankingKind: 'players',
   refreshing: false,
   dirty: false, // the player has typed into a form since the last render
@@ -537,6 +542,7 @@ function renderMap() {
       let cls = `tile t-${t.terrain}`;
       if (v) cls += v.userId === S.me.id ? ' own' : v.camp || (v.stone && !v.userId) ? ' camp' : S.me.alliance && v.allianceId === S.me.alliance.id ? ' ally' : ' player';
       if (v?.stone) cls += ' stone';
+      if (v?.relation) cls += v.relation === 'war' ? ' war' : ' pact';
       if (S.selected && S.selected.x === t.x && S.selected.y === t.y) cls += ' sel';
       const title = v ? `${v.name} (${t.x}|${t.y})${v.owner ? ` · ${v.owner}` : ''}${v.capital ? ' · huvudgård' : ''}` : `${S.rules.terrain[t.terrain]?.name ?? ''} (${t.x}|${t.y})`;
       const icon = !v ? '' : v.stone ? 'ᛟ' : v.camp ? '⛺' : v.userId === S.me.id ? (v.capital ? '🏰' : '🏠') : v.capital ? '🏯' : '🛖';
@@ -570,7 +576,7 @@ function renderMap() {
         h('button', { class: 'link', onclick: async () => { S.mapCenter = { x: S.v.village.x, y: S.v.village.y }; await loadMap(); renderGame(); } }, 'Min by')),
       grid,
       h('p', { class: 'legend muted small' },
-        '🏰 din huvudgård · 🏠 din by · 🏯 andras huvudgård · 🛖 andras by (grön ram: ditt fölag) · ⛺ rövarläger · ᛟ runsten · ',
+        '🏰 din huvudgård · 🏠 din by · 🏯 andras huvudgård · 🛖 andras by (grön ram: ditt fölag) · ⛺ rövarläger · ᛟ runsten · blå ram: förbund · röd streckad: krig · ',
         h('span', { class: 'sw t-meadow' }), ' äng ', h('span', { class: 'sw t-forest' }), ' skog ',
         h('span', { class: 'sw t-hills' }), ' kullar ', h('span', { class: 'sw t-mountain' }), ' fjäll ',
         h('span', { class: 'sw t-lake' }), ' sjö')),
@@ -727,8 +733,11 @@ function resLine(res) {
 
 function renderReport(r) {
   const b = r.body;
-  const back = h('button', { class: 'link', onclick: () => { S.report = null; loadReports().then(renderGame); } }, '← Alla rapporter');
-  const del = h('button', { class: 'link', onclick: async () => { await api('DELETE', `/api/reports/${r.id}`); S.report = null; await loadReports(); renderGame(); } }, 'Radera');
+  const back = r.shared
+    ? h('button', { class: 'link', onclick: () => { S.sharedReport = null; renderGame(); } }, '← Fölagets rapporter')
+    : h('button', { class: 'link', onclick: () => { S.report = null; loadReports().then(renderGame); } }, '← Alla rapporter');
+  const del = r.shared ? h('span', { class: 'muted small' }, `Rapport från ${r.member}`)
+    : h('button', { class: 'link', onclick: async () => { await api('DELETE', `/api/reports/${r.id}`); S.report = null; await loadReports(); renderGame(); } }, 'Radera');
   const parts = [h('div', { class: 'report-nav' }, back, del), h('h2', {}, r.title), h('p', { class: 'muted' }, fmtTime(r.created_at))];
 
   if (r.kind === 'battle') {
@@ -784,6 +793,13 @@ function renderReport(r) {
         pending ? h('button', { class: 'link', onclick: () => switchTab('alliance') }, 'Svara under Fölag')
           : h('span', { class: 'muted' }, member ? 'Du är med i fölaget.' : 'Inbjudan gäller inte längre.')));
     }
+  } else if (r.kind === 'diplomacy') {
+    if (b.proposal) {
+      parts.push(h('p', {}, `${b.proposal.name} [${b.proposal.tag}] vill ingå förbund med ert fölag${b.war ? ' och avsluta kriget' : ''}. Medlemmar i förbundna fölag kan inte anfalla varandra. `),
+        h('button', { class: 'link', onclick: () => { S.allianceSub = 'diplomacy'; switchTab('alliance'); } }, 'Svara under Fölag → Diplomati'));
+    } else if (b.pact) parts.push(h('p', {}, `Ert fölag har nu förbund med ${b.pact.name} [${b.pact.tag}]. Ni kan inte anfalla varandra.`));
+    else if (b.war) parts.push(h('p', {}, b.declared ? `Ert fölag har förklarat krig mot ${b.war.name} [${b.war.tag}].` : `${b.war.name} [${b.war.tag}] har förklarat krig mot ert fölag.`, ' I strider mellan er får kämparna dubbel erfarenhet.'));
+    else if (b.ended) parts.push(h('p', {}, b.ended === 'war' ? `Kriget med ${b.with.name} [${b.with.tag}] är över.` : `Förbundet med ${b.with.name} [${b.with.tag}] har upphört.`));
   } else if (r.kind === 'hero') {
     parts.push(b.fell
       ? h('p', {}, `Din kämpe (nivå ${b.level}) föll vid ${placeName(b.where)}. Väck den igen i huvudgården under fliken Trupper.`)
@@ -947,9 +963,16 @@ function renderAlliance() {
 
   const a = data.alliance;
   const leader = a.role === 'leader';
+  const incoming = a.relations.filter((r) => r.incoming).length;
+  const sub = h('div', { class: 'subtabs' },
+    [['members', 'Medlemmar'], ['diplomacy', `Diplomati${incoming ? ` (${incoming})` : ''}`], ['reports', 'Rapporter'], ['forum', 'Forum']].map(([k, label]) =>
+      h('button', { class: S.allianceSub === k ? 'active' : '', onclick: () => openAllianceSub(k) }, label)));
+  if (S.allianceSub === 'diplomacy') return [invites, sub, renderDiplomacy(a, leader, reload)];
+  if (S.allianceSub === 'reports') return [invites, sub, renderSharedReports()];
+  if (S.allianceSub === 'forum') return [invites, sub, renderForum(leader)];
   const inviteName = h('input', { placeholder: 'Hövdingens namn', required: true });
   const desc = h('textarea', { rows: 4, maxlength: 2000 }, a.description);
-  return [invites,
+  return [invites, sub,
     h('section', { class: 'panel' },
       h('div', { class: 'report-nav' },
         h('h2', {}, `${a.name} [${a.tag}]`),
@@ -1130,6 +1153,100 @@ function renderStoneInfo(t, head, own) {
       : 'Erövra den med jarlar i ett anfall. Fridslöfte skyddar inte runstenar.'),
     !own && v.owner ? h('button', { class: 'link small', onclick: () => compose(v.owner) }, `Skriv till ${v.owner}`) : null,
     renderSendForm(t, own || ally)];
+}
+
+async function openAllianceSub(k) {
+  S.allianceSub = k;
+  S.sharedReport = null;
+  S.thread = null;
+  try {
+    if (k === 'reports') S.shared = (await api('GET', '/api/alliance/reports')).reports;
+    if (k === 'forum') S.forum = (await api('GET', '/api/forum')).threads;
+  } catch (e) {
+    toast(e.message, true);
+  }
+  renderGame();
+}
+
+function renderDiplomacy(a, leader, reload) {
+  const tag = h('input', { placeholder: 'Förkortning, t.ex. JB', maxlength: 5, required: true, 'aria-label': 'Fölagets förkortning' });
+  const relationRow = (r) => {
+    const name = `${r.alliance.name} [${r.alliance.tag}]`;
+    const what = r.kind === 'war' ? '⚔️ Krig' : r.status === 'active' ? '🤝 Förbund' : r.incoming ? '✉️ Vill ingå förbund' : '⏳ Förbund föreslaget';
+    const buttons = [];
+    if (leader && r.incoming) {
+      buttons.push(h('button', { class: 'primary', onclick: async () => { if (await act('POST', '/api/alliance/pact/answer', { alliance: r.alliance.id, accept: true }, `Förbund med ${name}.`)) reload(); } }, 'Godta'),
+        h('button', { class: 'link', onclick: async () => { if (await act('POST', '/api/alliance/pact/answer', { alliance: r.alliance.id, accept: false }, 'Förslaget avböjdes.')) reload(); } }, 'Avböj'));
+    } else if (leader) {
+      const label = r.kind === 'war' ? 'Sluta fred' : r.status === 'active' ? 'Bryt förbundet' : 'Dra tillbaka';
+      buttons.push(h('button', { class: 'link', onclick: async () => { if (confirm(`${label} med ${name}?`) && await act('POST', '/api/alliance/relation/end', { alliance: r.alliance.id }, 'Klart.')) reload(); } }, label));
+    }
+    return h('tr', { class: r.kind === 'war' ? 'danger' : '' }, h('td', {}, what), h('td', {}, name), h('td', { class: 'muted' }, 'sedan ', fmtTime(r.since)), h('td', { class: 'right' }, buttons));
+  };
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Diplomati'),
+    h('p', { class: 'muted' }, 'Förbund kräver att båda ledarna säger ja. Medlemmar i förbundna fölag kan inte anfalla varandra. Krig förklaras av en sida; i strider mellan fölag i krig får kämparna dubbel erfarenhet. Kartan visar förbund med blå ram och fiender med röd.'),
+    a.relations.length ? h('table', { class: 'list' }, h('tbody', {}, a.relations.map(relationRow))) : h('p', { class: 'muted' }, 'Inga förbund eller krig.'),
+    leader
+      ? h('form', { class: 'row', onsubmit: (e) => e.preventDefault() },
+        tag,
+        h('button', { type: 'button', onclick: async () => { if (await act('POST', '/api/alliance/pact', { tag: tag.value }, 'Förslaget skickades.')) reload(); } }, '🤝 Föreslå förbund'),
+        h('button', { type: 'button', class: 'danger', onclick: async () => { if (tag.value && confirm(`Förklara krig mot ${tag.value}?`) && await act('POST', '/api/alliance/war', { tag: tag.value }, 'Krig är förklarat.')) reload(); } }, '⚔️ Förklara krig'))
+      : h('p', { class: 'muted small' }, 'Bara ledaren kan ingå förbund eller förklara krig.'));
+}
+
+function renderSharedReports() {
+  if (S.sharedReport) return renderReport(S.sharedReport);
+  const list = S.shared || [];
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Fölagets rapporter'),
+    h('p', { class: 'muted small' }, 'Strids- och spaningsrapporter från alla medlemmar.'),
+    list.length
+      ? h('table', { class: 'list' }, h('tbody', {}, list.map((r) => h('tr', {
+        class: 'clickable',
+        onclick: async () => { try { S.sharedReport = await api('GET', `/api/alliance/reports/${r.id}`); renderGame(); } catch (e) { toast(e.message, true); } },
+      }, h('td', { class: 'muted' }, r.member), h('td', {}, r.title), h('td', { class: 'right muted' }, fmtTime(r.created_at))))))
+      : h('p', { class: 'muted' }, 'Inga rapporter än.'));
+}
+
+function renderForum(leader) {
+  const t = S.thread;
+  if (t) {
+    const reply = h('textarea', { rows: 4, maxlength: 5000, required: true, 'aria-label': 'Svar' });
+    return h('section', { class: 'panel report' },
+      h('div', { class: 'report-nav' },
+        h('button', { class: 'link', onclick: () => openAllianceSub('forum') }, '← Alla trådar'),
+        t.canDelete ? h('button', { class: 'link', onclick: async () => { if (confirm('Radera tråden?') && await act('DELETE', `/api/forum/${t.id}`, undefined, 'Tråden är raderad.')) openAllianceSub('forum'); } }, 'Radera tråden') : null),
+      h('h2', {}, t.title),
+      t.posts.map((p) => h('div', { class: 'post' }, h('p', { class: 'muted small' }, p.author ?? 'borttagen hövding', ' · ', fmtTime(p.created_at)), h('div', { class: 'message-body' }, p.body))),
+      h('form', {
+        onsubmit: async (e) => {
+          e.preventDefault();
+          if (await act('POST', `/api/forum/${t.id}`, { body: reply.value })) { S.thread = await api('GET', `/api/forum/${t.id}`); renderGame(); }
+        },
+      }, h('label', {}, 'Svara', reply), h('button', { class: 'primary' }, 'Skicka')));
+  }
+  const title = h('input', { maxlength: 100, required: true, placeholder: 'Rubrik' });
+  const body = h('textarea', { rows: 4, maxlength: 5000, required: true });
+  const list = S.forum || [];
+  return [
+    h('section', { class: 'panel' },
+      h('h2', {}, 'Forum'),
+      list.length
+        ? h('table', { class: 'list' }, h('tbody', {}, list.map((th) => h('tr', {
+          class: 'clickable',
+          onclick: async () => { try { S.thread = await api('GET', `/api/forum/${th.id}`); renderGame(); } catch (e) { toast(e.message, true); } },
+        }, h('td', {}, h('strong', {}, th.title)), h('td', { class: 'muted' }, th.author ?? ''), h('td', { class: 'muted' }, `${th.posts} inlägg`), h('td', { class: 'right muted' }, fmtTime(th.updated_at))))))
+        : h('p', { class: 'muted' }, 'Inga trådar än.')),
+    h('form', {
+      class: 'panel',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const out = await act('POST', '/api/forum', { title: title.value, body: body.value }, 'Tråden är skapad.');
+        if (out) { S.thread = await api('GET', `/api/forum/${out.id}`); renderGame(); }
+      },
+    }, h('h3', {}, 'Ny tråd'), h('label', {}, 'Rubrik', title), h('label', {}, 'Inlägg', body), h('button', { class: 'primary' }, 'Skapa tråden')),
+  ];
 }
 
 // --- Ranking ------------------------------------------------------------------------------------

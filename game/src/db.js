@@ -168,6 +168,34 @@ export function openDb(file) {
              points TEXT NOT NULL DEFAULT '{}',
              alive INTEGER NOT NULL DEFAULT 1
            );
+           -- Diplomacy between alliances. Each pair is stored once, lowest id first.
+           -- kind: pact or war. status: proposed (a pact waiting for an answer) or active.
+           CREATE TABLE IF NOT EXISTS alliance_relations (
+             a_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+             b_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+             kind TEXT NOT NULL,
+             status TEXT NOT NULL,
+             proposer_id INTEGER NOT NULL,
+             created_at INTEGER NOT NULL,
+             PRIMARY KEY (a_id, b_id)
+           );
+           CREATE TABLE IF NOT EXISTS forum_threads (
+             id INTEGER PRIMARY KEY,
+             alliance_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+             title TEXT NOT NULL,
+             author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+           );
+           CREATE INDEX IF NOT EXISTS forum_threads_alliance ON forum_threads(alliance_id, updated_at);
+           CREATE TABLE IF NOT EXISTS forum_posts (
+             id INTEGER PRIMARY KEY,
+             thread_id INTEGER NOT NULL REFERENCES forum_threads(id) ON DELETE CASCADE,
+             author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+             body TEXT NOT NULL,
+             created_at INTEGER NOT NULL
+           );
+           CREATE INDEX IF NOT EXISTS forum_posts_thread ON forum_posts(thread_id, created_at);
            -- Winners of earlier seasons.
            CREATE TABLE IF NOT EXISTS hall_of_fame (
              season INTEGER PRIMARY KEY,
