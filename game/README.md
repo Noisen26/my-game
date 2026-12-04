@@ -67,13 +67,16 @@ npm test           # 27 tester av regler, motor och API
 - Servern kör händelserna varje sekund och före varje förfrågan. Allt sker i transaktioner.
 - Klienten (`public/`) är vanlig JavaScript utan byggsteg. Den räknar upp råvaror och nedräkningar lokalt och hämtar nytt läge när något blir klart.
 
+## Grafik
+
+All grafik är spelets egen: ett ark med 54 SVG-ikoner i `public/icons.svg` (råvaror, byggnader, trupper, utrustning, kartmarkeringar och symboler). Arket skapas av `tools/make-icons.py`; ändra där och kör `python3 tools/make-icons.py public/icons.svg`. Klienten ritar ikonerna med `<svg><use href="/icons.svg#id">`, så de skalas skarpt och fungerar med den strikta innehållspolicyn. Bara flikrubriken och webbläsarens aviseringar använder emoji, eftersom de inte kan visa SVG.
+
 ## Nästa steg
 
-Det här saknas för att prototypen ska kunna mäta sig med de stora spelen i genren:
+Klart sedan förra färdplanen: diplomati med förbund, krig, delade rapporter och forum; hamnar och långskepp; äventyr och utrustning för kämpen; varningar och aviseringar vid anfall; egen grafik.
 
-1. **Mer för fölagen:** diplomati (förbund, krig), delade rapporter och ett gemensamt forum.
-2. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
-3. **Äventyr för kämpen** och utrustning som den hittar.
-4. **Aviseringar** när man blir anfallen (webbpush eller e-post).
-5. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
-6. **Egen grafik** i stället för emoji.
+Kvar:
+
+1. **Driftsättning för riktiga spelare:** HTTPS, backup, övervakning och riktig webbpush (service worker) så att aviseringar når fram även när spelet är stängt.
+2. **Balans och test med riktiga spelare**, och skydd mot fusk med flera konton.
+3. **Mer grafik:** illustrerade byar och kartterräng i stället för färgrutor, och ljud.
