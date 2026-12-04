@@ -312,17 +312,34 @@ button.danger { border-color: var(--red); color: #ffb4a3; }
 
 .scene { margin: 0 0 18px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: #2b3a2a; }
 .scene-svg { display: block; width: 100%; height: auto; }
-.scene .spot { cursor: pointer; transition: transform .15s; transform-box: fill-box; transform-origin: 50% 100%; outline: none; }
-.scene .spot:hover, .scene .spot:focus-visible { transform: scale(1.08); }
-.scene .spot:focus-visible use { filter: drop-shadow(0 0 4px #fff); }
-.scene .shadow { fill: rgba(0, 0, 0, .28); }
-.scene .badge circle { fill: #2a1d12; stroke: #e0b43c; stroke-width: 2; }
-.scene .badge text { fill: #f3e2b4; font: 700 13px system-ui, sans-serif; }
-.scene .planned > use:first-of-type { opacity: .45; }
+.scene .spot { cursor: pointer; outline: none; }
+.scene .spot:hover > use, .scene .spot:focus-visible > use { filter: brightness(1.15) drop-shadow(0 0 3px #f3e2b4); }
+.scene .wall { pointer-events: none; }
+.scene .spot.wall { pointer-events: visiblePainted; }
+.scene .badge path { fill: #2a1d12; stroke: #e0b43c; stroke-width: 2; }
+.scene .badge text { fill: #f3e2b4; font: 700 12px system-ui, sans-serif; }
+.scene .planned > use:first-of-type { opacity: .5; }
 .scene .hammer { animation: knock .9s ease-in-out infinite; transform-box: fill-box; transform-origin: 80% 80%; }
 @keyframes knock { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-18deg); } }
+.scene .puff { fill: #d8d4cc; opacity: 0; animation: puff 4.5s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.scene .puff.p1 { animation-delay: 1.5s; }
+.scene .puff.p2 { animation-delay: 3s; }
+@keyframes puff { 0% { opacity: .75; transform: translate(0, 0) scale(.6); } 100% { opacity: 0; transform: translate(14px, -46px) scale(2.2); } }
+.scene .tint { pointer-events: none; fill: transparent; }
+.scene.dusk .tint { fill: #ff8a3a; opacity: .12; mix-blend-mode: multiply; }
+.scene.night .tint { fill: #1a2350; opacity: .45; mix-blend-mode: multiply; }
 .building.flash { animation: flash 1.2s ease-out; }
 @keyframes flash { 0% { box-shadow: 0 0 0 3px var(--gold); } 100% { box-shadow: 0 0 0 3px transparent; } }
-@media (prefers-reduced-motion: reduce) { .scene .hammer, .building.flash { animation: none; } .scene .spot { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .scene .hammer, .scene .puff, .building.flash { animation: none; } .scene .puff { opacity: .4; } }
 
 .login .hero { background: linear-gradient(rgba(13, 10, 8, .15), rgba(13, 10, 8, .75)), url(/gfx/login.svg) center / cover; border-radius: var(--radius); padding: 56px 20px 28px; border: 1px solid var(--line); }
+.tile .mv { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 2px 1px rgba(0, 0, 0, .5)); }
+.mv .pole { stroke: #24180e; stroke-width: 7; }
+.mv .flag { stroke: #24180e; stroke-width: 5; fill: #e9dcc0; }
+.mv.own .flag { fill: #e0b43c; }
+.mv.ally .flag { fill: #6c9a45; }
+.mv.pact .flag { fill: #3f6fa8; }
+.mv.war .flag { fill: #b8432f; }
+.mv .crown { fill: #e0b43c; stroke: #24180e; stroke-width: 4; }
+.legend .fl { display: inline-block; width: 12px; height: 9px; border: 1px solid #24180e; vertical-align: middle; background: #e9dcc0; }
+.legend .fl.own { background: #e0b43c; } .legend .fl.ally { background: #6c9a45; } .legend .fl.pact { background: #3f6fa8; } .legend .fl.war { background: #b8432f; }

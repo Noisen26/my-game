@@ -72,8 +72,8 @@ npm test           # 27 tester av regler, motor och API
 All grafik är spelets egen och ritad som SVG, så den är skarp i alla storlekar och fungerar med den strikta innehållspolicyn.
 
 - **Ikoner:** 54 ikoner i `public/icons.svg` (råvaror, byggnader, trupper, utrustning, kartmarkeringar och symboler), skapade av `tools/make-icons.py`. Klienten ritar dem med `<svg><use href="/icons.svg#id">`.
-- **Byvy:** överst i byn finns en bild av gården där varje byggd byggnad står på sin plats med nivån på en sköld. Byar vid vatten får en strand där hamnen ligger. Det som byggs just nu syns med en hammare, och ett klick på en byggnad leder till dess kort.
-- **Karta:** ritade rutor för äng, skog, kullar, fjäll och sjö, i två varianter var.
+- **Byvy:** en isometrisk bild av gården på en upphöjd platå, med fjäll, skog och (vid vatten) hav i bakgrunden. Varje byggnad har en egen tecknad 3D-bild i tre utvecklingssteg (nivå 1–4, 5–9 och 10+), så att gården växer synligt: långhuset får sidobyggnad, sköldar och drakhuvuden, palissaden går från träpålar till pålar på vall och till sist en stenmur med porttorn. Byggnaderna har nivån på en sköld. Det som byggs syns med en hammare, och skorstenar ryker. Ljuset följer dygnet (skymning och natt). Ett klick på en byggnad leder till dess kort. Byggnaderna skapas av `tools/make-buildings.py` (`python3 tools/make-buildings.py public/gfx`).
+- **Karta:** ritade rutor för äng, skog, kullar, fjäll och sjö, i två varianter var. Byar visas som små långhus som växer med byns rykte, med en flagga i färgen för vad byn är för dig (egen, fölaget, förbund, krig eller andra).
 - **Startsidan:** en bild av en fjord med ett långskepp.
 - Landskapen skapas av `tools/make-gfx.py` (`python3 tools/make-gfx.py public/gfx`).
 - **Ljud:** skapas i webbläsaren med Web Audio, utan ljudfiler. Det ljuder ett krigshorn när en fientlig här är på väg, en klocka vid nya rapporter och meddelanden och en knackning när ett bygge blir klart. Ljudet är avstängt tills spelaren slår på det.
@@ -88,4 +88,4 @@ Kvar:
 
 1. **Driftsättning för riktiga spelare:** HTTPS, backup, övervakning och riktig webbpush (service worker) så att aviseringar når fram även när spelet är stängt.
 2. **Balans och test med riktiga spelare**, och skydd mot fusk med flera konton.
-3. **Mer liv i grafiken:** byggnader som ser olika ut på olika nivåer, årstider och dygnets rytm i byvyn, och musik.
+3. **Mer liv i grafiken:** årstider i byvyn, trupper som syns i byn, en isometrisk karta och musik.

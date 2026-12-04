@@ -1,4 +1,5 @@
-# Generates the game's scenery: map terrain tiles, village backdrops and the start page picture.
+# Generates the game's scenery: map terrain tiles and the start page picture.
+# (The village view is made by tools/make-buildings.py.)
 # Run: python3 tools/make-gfx.py public/gfx
 import os, sys, random
 
@@ -138,7 +139,5 @@ def login():
     write('login.svg', 1200, 420, b, d)
 
 terrain()
-village(False)
-village(True)
 login()
 print('written to', OUT)

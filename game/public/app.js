@@ -544,15 +544,20 @@ function renderVillage() {
 }
 
 // --- Village scene ------------------------------------------------------------------------------
-// A picture of the village: every built building stands on its own spot, with its level on a shield.
-// Spots are bottom-centre points in the 1000x360 backdrop (public/gfx/village-*.svg) and a size.
+// An isometric picture of the steading (public/gfx, made by tools/make-buildings.py). Every built
+// building stands on its own plot and changes look at levels 5 and 10. Plots are ground points in the
+// 1000x640 scene; layer decides what is drawn in front of the palisade.
 
 const SCENE_SPOTS = {
-  hall: [480, 258, 130], thing: [330, 205, 64], storehouse: [625, 214, 74], smithy: [310, 284, 68],
-  yard: [640, 296, 70], stable: [765, 226, 72], market: [530, 350, 70], cellar: [405, 340, 56],
-  wall: [885, 214, 64], lumber: [130, 304, 76], quarry: [225, 350, 70], mine: [935, 222, 62],
-  farm: [690, 356, 78], harbor: [880, 338, 88],
+  thing: [500, 222, 'inner', 45], smithy: [362, 300, 'inner', 62], storehouse: [640, 292, 'inner', 70],
+  hall: [500, 362, 'inner', 66], yard: [372, 410, 'inner', 35], stable: [640, 402, 'inner', 55],
+  cellar: [432, 452, 'inner', 35], market: [590, 425, 'inner', 45],
+  lumber: [88, 350, 'back', 50], mine: [912, 350, 'back', 60],
+  quarry: [318, 492, 'front', 55], farm: [680, 492, 'front', 40], harbor: [858, 462, 'front', 50],
 };
+// Where smoke rises, relative to the plot, per stage.
+const SMOKE = { hall: [[0, -50], [0, -59], [0, -69]], smithy: [[24, -47], [32, -48], [41, -50]] };
+const stageOf = (level) => (level >= 10 ? 3 : level >= 5 ? 2 : 1);
 
 function svgEl(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVGNS, tag);
@@ -561,41 +566,82 @@ function svgEl(tag, attrs = {}, ...children) {
   return el;
 }
 
+function showCard(type) {
+  const card = document.getElementById(`card-${type}`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.remove('flash');
+  void card.offsetWidth; // restart the animation
+  card.classList.add('flash');
+}
+
+function sceneButton(g, type, label) {
+  g.setAttribute('tabindex', 0);
+  g.setAttribute('role', 'button');
+  g.setAttribute('aria-label', label);
+  g.prepend(svgEl('title', {}, label));
+  g.addEventListener('click', () => showCard(type));
+  g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showCard(type); } });
+  return g;
+}
+
+function badge(x, y, level) {
+  return svgEl('g', { class: 'badge' },
+    svgEl('path', { d: `M${x - 11} ${y - 12} h22 v10 q0 9 -11 13 q-11 -4 -11 -13 Z` }),
+    svgEl('text', { x, y: y + 1, 'text-anchor': 'middle' }, String(level)));
+}
+
+// A village on the map: a small longhouse that grows with the village's renown, with a flag in the
+// colour of what it is to you (own, your fellowship, pact, war or anyone else).
+function mapVillage(v) {
+  const stage = v.renown >= 120 ? 3 : v.renown >= 40 ? 2 : 1;
+  const flag = v.userId === S.me.id ? 'own' : v.relation === 'war' ? 'war' : v.relation === 'pact' ? 'pact'
+    : S.me.alliance && v.allianceId === S.me.alliance.id ? 'ally' : 'other';
+  return svgEl('svg', { class: `ic mv ${flag}`, viewBox: '-76 -108 152 132', 'aria-hidden': 'true' },
+    svgEl('use', { href: `/gfx/buildings.svg#bld-hall-${stage}`, x: -130, y: -200, width: 260, height: 270 }),
+    svgEl('path', { class: 'pole', d: 'M58 8 V-96' }),
+    svgEl('path', { class: 'flag', d: 'M58 -96 h30 l-8 11 l8 11 h-30 Z' }),
+    v.capital ? svgEl('circle', { class: 'crown', cx: 58, cy: -100, r: 12 }) : null);
+}
+
 function renderVillageScene() {
   const v = S.v;
-  const building = new Set(v.buildQueue.map((j) => j.type));
+  const busy = new Set(v.buildQueue.map((j) => j.type));
   const coast = !!v.village.coastal;
-  const showCard = (type) => {
-    const card = document.getElementById(`card-${type}`);
-    if (!card) return;
-    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    card.classList.remove('flash');
-    void card.offsetWidth; // restart the animation
-    card.classList.add('flash');
-  };
-  const items = v.buildings
-    .filter((b) => SCENE_SPOTS[b.type] && (b.level > 0 || building.has(b.type)))
-    .sort((a, b) => SCENE_SPOTS[a.type][1] - SCENE_SPOTS[b.type][1])
-    .map((b) => {
-      const [cx, bottom, size] = SCENE_SPOTS[b.type];
-      const x = cx - size / 2, y = bottom - size;
-      const label = `${b.name}${b.level ? `, nivå ${b.level}` : ''}${building.has(b.type) ? ' (byggs)' : ''}`;
-      const g = svgEl('g', { class: `spot${b.level === 0 ? ' planned' : ''}${building.has(b.type) ? ' busy' : ''}`, tabindex: 0, role: 'button', 'aria-label': label },
-        svgEl('title', {}, label),
-        svgEl('ellipse', { cx, cy: bottom - 2, rx: size * 0.42, ry: size * 0.09, class: 'shadow' }),
-        svgEl('use', { href: `/icons.svg#b-${b.type}`, x, y, width: size, height: size }),
-        b.level ? svgEl('g', { class: 'badge' },
-          svgEl('circle', { cx: x + size - 4, cy: y + 8, r: 11 }),
-          svgEl('text', { x: x + size - 4, y: y + 12.5, 'text-anchor': 'middle' }, String(b.level))) : null,
-        building.has(b.type) ? svgEl('use', { href: '/icons.svg#b-smithy', x: x - 6, y: y - 2, width: 26, height: 26, class: 'hammer' }) : null);
-      g.addEventListener('click', () => showCard(b.type));
-      g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showCard(b.type); } });
-      return g;
-    });
-  return h('section', { class: 'scene' },
-    svgEl('svg', { viewBox: '0 0 1000 360', class: 'scene-svg', role: 'group', 'aria-label': `Bild av ${v.village.name}` },
-      svgEl('image', { href: `/gfx/village-${coast ? 'coast' : 'inland'}.svg`, x: 0, y: 0, width: 1000, height: 360, preserveAspectRatio: 'xMidYMid slice' }),
-      items));
+  const hour = new Date().getHours();
+  const light = hour >= 22 || hour < 5 ? 'night' : hour >= 19 || hour < 7 ? 'dusk' : 'day';
+  const layers = { back: [], inner: [], front: [] };
+  for (const b of v.buildings) {
+    const spot = SCENE_SPOTS[b.type];
+    if (!spot || !(b.level > 0 || busy.has(b.type))) continue;
+    const [x, y, layer, height] = spot;
+    const stage = stageOf(Math.max(1, b.level));
+    const label = `${b.name}${b.level ? `, nivå ${b.level}` : ''}${busy.has(b.type) ? ' (byggs)' : ''}`;
+    const g = svgEl('g', { class: `spot${b.level === 0 ? ' planned' : ''}` },
+      svgEl('use', { href: `/gfx/buildings.svg#bld-${b.type}-${stage}`, x: x - 130, y: y - 200, width: 260, height: 270 }),
+      b.level ? badge(x, y - height - 18, b.level) : null,
+      busy.has(b.type) ? svgEl('use', { href: '/icons.svg#b-smithy', x: x + 16, y: y - height - 34, width: 24, height: 24, class: 'hammer' }) : null,
+      b.level && SMOKE[b.type] ? svgEl('g', { class: 'smoke' }, [0, 1, 2].map((q) => {
+        const [dx, dy] = SMOKE[b.type][stage - 1];
+        return svgEl('circle', { cx: x + dx, cy: y + dy, r: 5 + q, class: `puff p${q}` });
+      })) : null);
+    layers[layer].push([y, sceneButton(g, b.type, label)]);
+  }
+  const wall = v.buildings.find((b) => b.type === 'wall');
+  const wallStage = wall?.level ? stageOf(wall.level) : 0;
+  const wallLabel = `Palissad, nivå ${wall?.level ?? 0}`;
+  const sorted = (list) => list.sort((a, b) => a[0] - b[0]).map(([, g]) => g);
+  return h('section', { class: `scene ${light}` },
+    svgEl('svg', { viewBox: '0 0 1000 640', class: 'scene-svg', role: 'group', 'aria-label': `Bild av ${v.village.name}` },
+      svgEl('image', { href: `/gfx/village-iso-${coast ? 'coast' : 'inland'}.svg`, x: 0, y: 0, width: 1000, height: 640 }),
+      sorted(layers.back),
+      wallStage ? svgEl('use', { href: `/gfx/buildings.svg#wall-back-${wallStage}`, x: 0, y: 0, width: 1000, height: 640, class: 'wall' }) : null,
+      sorted(layers.inner),
+      wallStage ? sceneButton(svgEl('g', { class: 'spot wall' },
+        svgEl('use', { href: `/gfx/buildings.svg#wall-front-${wallStage}`, x: 0, y: 0, width: 1000, height: 640 }),
+        badge(500, 510 - [0, 58, 64, 84][wallStage], wall.level)), 'wall', wallLabel) : null,
+      sorted(layers.front),
+      svgEl('rect', { class: 'tint', x: 0, y: 0, width: 1000, height: 640 })));
 }
 
 function renderRename() {
@@ -729,7 +775,7 @@ function renderMap() {
       if (v?.relation) cls += v.relation === 'war' ? ' war' : ' pact';
       if (S.selected && S.selected.x === t.x && S.selected.y === t.y) cls += ' sel';
       const title = v ? `${v.name} (${t.x}|${t.y})${v.owner ? ` · ${v.owner}` : ''}${v.capital ? ' · huvudgård' : ''}` : `${S.rules.terrain[t.terrain]?.name ?? ''} (${t.x}|${t.y})`;
-      const mark = !v ? '' : icon(v.stone ? 'm-stone' : v.camp ? 'm-camp' : v.userId === S.me.id ? (v.capital ? 'm-own-capital' : 'm-own') : v.capital ? 'm-capital' : 'm-village');
+      const mark = !v ? '' : v.stone || v.camp ? icon(v.stone ? 'm-stone' : 'm-camp') : mapVillage(v);
       return h('button', {
         class: cls, title, 'aria-label': title, disabled: t.terrain === 'void',
         onclick: () => {
@@ -760,7 +806,7 @@ function renderMap() {
         h('button', { class: 'link', onclick: async () => { S.mapCenter = { x: S.v.village.x, y: S.v.village.y }; await loadMap(); renderGame(); } }, 'Min by')),
       grid,
       h('p', { class: 'legend muted small' },
-        icon('m-own-capital'), ' din huvudgård · ', icon('m-own'), ' din by · ', icon('m-capital'), ' andras huvudgård · ', icon('m-village'), ' andras by (grön ram: ditt fölag) · ', icon('m-camp'), ' rövarläger · ', icon('m-stone'), ' runsten · blå ram: förbund · röd streckad: krig · ',
+        'Flagga: ', h('span', { class: 'fl own' }), ' din by ', h('span', { class: 'fl ally' }), ' ditt fölag ', h('span', { class: 'fl pact' }), ' förbund ', h('span', { class: 'fl war' }), ' krig ', h('span', { class: 'fl other' }), ' andra · guldknapp: huvudgård · husets storlek visar byns rykte · ', icon('m-camp'), ' rövarläger · ', icon('m-stone'), ' runsten · ',
         h('span', { class: 'sw t-meadow' }), ' äng ', h('span', { class: 'sw t-forest' }), ' skog ',
         h('span', { class: 'sw t-hills' }), ' kullar ', h('span', { class: 'sw t-mountain' }), ' fjäll ',
         h('span', { class: 'sw t-lake' }), ' sjö')),
