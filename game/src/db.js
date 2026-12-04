@@ -108,6 +108,50 @@ export function openDb(file) {
       read INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS reports_user ON reports(user_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS alliances (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      tag TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      description TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS alliance_invites (
+      alliance_id INTEGER NOT NULL REFERENCES alliances(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (alliance_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY,
+      from_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      to_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      read INTEGER NOT NULL DEFAULT 0,
+      sender_deleted INTEGER NOT NULL DEFAULT 0,
+      recipient_deleted INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS messages_to ON messages(to_id, created_at);
+    CREATE INDEX IF NOT EXISTS messages_from ON messages(from_id, created_at);
   `);
+
+  // Columns added after the first release. ALTER TABLE has no IF NOT EXISTS, so check first.
+  const addColumn = (table, column, definition) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+  addColumn('villages', 'loyalty', 'REAL NOT NULL DEFAULT 100');
+  addColumn('villages', 'is_capital', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn('movements', 'to_x', 'INTEGER');
+  addColumn('movements', 'to_y', 'INTEGER');
+  addColumn('users', 'alliance_id', 'INTEGER REFERENCES alliances(id) ON DELETE SET NULL');
+  addColumn('users', 'alliance_role', "TEXT NOT NULL DEFAULT ''");
+  // Every player's first village is their capital, which cannot be conquered.
+  db.exec(`UPDATE villages SET is_capital = 1 WHERE user_id IS NOT NULL AND id IN (SELECT MIN(id) FROM villages WHERE user_id IS NOT NULL GROUP BY user_id)
+           AND NOT EXISTS (SELECT 1 FROM villages c WHERE c.user_id = villages.user_id AND c.is_capital = 1)`);
   return db;
 }

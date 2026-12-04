@@ -14,7 +14,7 @@ Kräver Node.js 22.13 eller senare. Inga beroenden behöver installeras (servern
 cd game
 npm start          # http://localhost:3100, normal hastighet
 npm run dev        # 50x hastighet och omstart vid ändringar, för att testa
-npm test           # 22 tester av regler, motor och API
+npm test           # 27 tester av regler, motor och API
 ```
 
 | Miljövariabel | Standard | Betydelse |
@@ -32,12 +32,16 @@ npm test           # 22 tester av regler, motor och API
 |---|---|
 | **Konton** | Registrering och inloggning (scrypt), sessionscookie (HttpOnly, SameSite=Strict). |
 | **Tre klaner** | *Svear* (Sköldmur: +15 % försvar, dubbelt grundförsvar från palissaden), *Danir* (Härnadståg: +12 % anfall, 10 % snabbare träning), *Norrmän* (Sjöfarare: 20 % snabbare och 25 % mer last). |
-| **Byn** | Tolv byggnader: Långhus, Huggarläger, Stenbrott, Järngruva, Gård, Förråd, Jordkällare, Palissad, Övningsplats, Smedja, Stall och Marknad. Byggkrav, byggkö med två platser och möjlighet att avbryta det sista bygget. |
+| **Byn** | Tretton byggnader: Långhus, Huggarläger, Stenbrott, Järngruva, Gård, Förråd, Jordkällare, Palissad, Övningsplats, Smedja, Stall, Marknad och Tingshus. Byggkrav, byggkö med två platser och möjlighet att avbryta det sista bygget. |
 | **Råvaror** | Timmer, sten, järn och föda produceras i realtid och begränsas av förrådet. Terrängen under byn ger +15 % av en råvara (skog → timmer, kullar → sten, fjäll → järn, äng → föda). |
-| **Trupper** | Spjutbärare, yxkämpe, bågskytt, spejare, ryttare och bärsärk med egna värden för anfall, försvar, fart, last och föda. Trupper äter föda; tar födan slut deserterar de. |
+| **Trupper** | Spjutbärare, yxkämpe, bågskytt, spejare, ryttare, bärsärk, nybyggare och jarl med egna värden för anfall, försvar, fart, last och föda. Trupper äter föda; tar födan slut deserterar de. |
 | **Karta** | Genererad terräng med sjöar som inte kan bebos. Rövarläger i tre styrkor som fyller på sina trupper över tid. Nya spelare placeras i en växande ring runt mitten. |
 | **Uppdrag** | Plundra (kort strid, båda sidor förlorar en del), Anfall (förloraren utplånas), Spana (råvaror, trupper och byggnader) och Förstärk. Förstärkningar kan kallas hem eller skickas hem. |
 | **Strid** | Anfallsstyrka mot försvarsstyrka, där palissaden ger både grundförsvar och procent. Förlusterna följer styrkekvoten. Jordkällaren gömmer råvaror från plundrare. |
+| **Fler byar** | Var femte nivå på Tingshuset ger plats för en by till. Tre nybyggare grundar en ny by på en tom ruta. Platsen reserveras medan de är på väg. |
+| **Erövring** | Varje jarl som överlever ett segerrikt anfall sänker byns lojalitet med 25. Vid noll tar anfallaren över byn (om det finns en ledig plats). Lojaliteten återhämtar sig med 2 per timme, så anfallen måste komma i tät följd. Varje spelares första by är en huvudgård som inte kan erövras. Rövarläger kan också erövras. Plundring erövrar aldrig. |
+| **Fölag** | Allianser med namn och förkortning, ledare, inbjudningar, uteslutning och beskrivning. Medlemmar kan inte anfalla varandra, syns med grön ram på kartan och kan skriva till hela fölaget. Ledarskapet går vidare om ledaren lämnar. Egen topplista för fölag. |
+| **Meddelanden** | Inkorg och skickat mellan spelare, svara, radera och skriv direkt från kartan eller fölagslistan. Gräns mot spam: 20 meddelanden per minut. |
 | **Handel** | Marknaden ger köpmän som fraktar råvaror till andra spelares byar och sedan vänder hem. |
 | **Fridslöfte** | Nya spelare kan inte anfallas under de första 72 timmarna. Anfaller man själv en annan spelare bryts det. |
 | **Rapporter och topplista** | Stridsrapporter till båda sidor (och till den som har förstärkning i byn), spaningsrapporter, handel och svält. Topplista efter rykte (summan av byggnadsnivåer). |
@@ -54,11 +58,10 @@ npm test           # 22 tester av regler, motor och API
 
 Det här saknas för att prototypen ska kunna mäta sig med de stora spelen i genren:
 
-1. **Fler byar:** nybyggare som grundar nya gårdar, och erövring av andras byar.
-2. **Klaner och allianser:** gemensam chatt, diplomati och delade rapporter.
-3. **Meddelanden** mellan spelare.
-4. **Hjältar eller jarlar** med erfarenhet och utrustning.
-5. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
-6. **Rundor med slutmål:** en värld som tar slut när någon bygger färdigt ett monument, så att nya spelare kan börja på lika villkor.
-7. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
-8. **Egen grafik** i stället för emoji.
+1. **Mer för fölagen:** diplomati (förbund, krig), delade rapporter och ett gemensamt forum.
+2. **Översikt över alla byar** och att kunna skicka trupper mellan dem i ett klick.
+3. **Hjältar eller jarlar** med erfarenhet och utrustning.
+4. **Ett eget särdrag:** till exempel långskepp som färdas snabbt längs sjöar och kuster, eller årstider som påverkar produktion och resor.
+5. **Rundor med slutmål:** en värld som tar slut när någon bygger färdigt ett monument, så att nya spelare kan börja på lika villkor.
+6. **Balans och test med riktiga spelare**, skydd mot fusk med flera konton och en driftsättning med backup.
+7. **Egen grafik** i stället för emoji.

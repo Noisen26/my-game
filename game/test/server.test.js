@@ -47,7 +47,7 @@ test('register, play and log out through the API', async () => {
 
   const v = await call('GET', `/api/village/${vid}`, null, cookie);
   assert.equal(v.status, 200);
-  assert.equal(v.data.buildings.length, 12);
+  assert.equal(v.data.buildings.length, 13);
 
   const b = await call('POST', `/api/village/${vid}/build`, { type: 'farm' }, cookie);
   assert.equal(b.status, 200);

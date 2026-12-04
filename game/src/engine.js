@@ -9,6 +9,7 @@ import {
   MERCHANT_CARRY, MERCHANT_SPEED, CAMP, buildCost, buildTime, production, storageCapacity,
   hiddenByCellar, unitCost, trainTime, missingRequirements, renown, distance, armySpeed, travelTime,
   carryCapacity, upkeep, battle, wallBonus, applyLosses, plunder, terrainAt, campLevelAt, BUILDING_ORDER, UNIT_ORDER,
+  SETTLERS_NEEDED, LOYALTY_PER_JARL, LOYALTY_REGEN, LOYALTY_AFTER_CONQUEST, expansionSlots, ALLIANCE_MAX_MEMBERS,
 } from './rules.js';
 
 export class GameError extends Error {
@@ -20,6 +21,7 @@ export class GameError extends Error {
 
 const BUILD_QUEUE_LENGTH = 2;
 const HOSTILE = new Set(['attack', 'raid', 'scout']);
+const MISSIONS = ['attack', 'raid', 'scout', 'reinforce', 'settle'];
 
 export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72, clock = () => Date.now() }) {
   const q = (sql) => db.prepare(sql);
@@ -121,8 +123,9 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       next.food = 0;
       starve(v, r.food / speed, t);
     }
-    q('UPDATE villages SET wood = ?, stone = ?, iron = ?, food = ?, updated_at = ? WHERE id = ?')
-      .run(next.wood, next.stone, next.iron, next.food, t, vid);
+    const loyalty = Math.min(100, v.loyalty + LOYALTY_REGEN * speed * hours);
+    q('UPDATE villages SET wood = ?, stone = ?, iron = ?, food = ?, loyalty = ?, updated_at = ? WHERE id = ?')
+      .run(next.wood, next.stone, next.iron, next.food, loyalty, t, vid);
     if (!v.user_id && v.npc_level > 0) regenerateCamp(v, hours);
     return getVillage(vid);
   }
@@ -179,7 +182,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   function villageRef(v) {
     if (!v) return null;
     const owner = v.user_id ? getUser(v.user_id) : null;
-    return { id: v.id, name: v.name, x: v.x, y: v.y, owner: owner?.name ?? null, clan: owner?.clan ?? null };
+    return {
+      id: v.id, name: v.name, x: v.x, y: v.y, owner: owner?.name ?? null, clan: owner?.clan ?? null,
+      alliance: owner?.alliance_id ? q('SELECT tag FROM alliances WHERE id = ?').get(owner.alliance_id)?.tag ?? null : null,
+    };
   }
 
   function report(userId, t, kind, title, body) {
@@ -243,6 +249,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     const target = getVillage(m.to_id);
 
     if (m.kind === 'trade_return') return;
+    if (m.kind === 'settle') return arriveSettle(m, units, t);
 
     if (!target) {
       // The target is gone; whatever was sent turns around.
@@ -381,9 +388,14 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       q('UPDATE villages SET wood = wood - ?, stone = stone - ?, iron = iron - ?, food = food - ? WHERE id = ?')
         .run(loot.wood, loot.stone, loot.iron, loot.food, target.id);
     }
+    const conquest = m.kind === 'attack' && result.attackerWins && att.survivors.jarl > 0
+      ? tryConquest(target, home, att.survivors, t)
+      : null;
+    if (conquest?.taken) att.survivors.jarl -= 1; // one jarl stays behind to rule the village
     returnArmy(target.id, home, att.survivors, loot, t);
 
     const body = {
+      conquest,
       mode: m.kind,
       attacker: { village: villageRef(home), units, lost: att.lost },
       defender: { village: villageRef(target), units: defBefore, lost: defLost, wall: levels.wall },
@@ -393,8 +405,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       loot,
     };
     const verb = m.kind === 'raid' ? 'plundrar' : 'anfaller';
-    report(home.user_id, t, 'battle', `${home.name} ${verb} ${target.name}${result.attackerWins ? ' – seger' : ' – nederlag'}`, body);
-    report(target.user_id, t, 'battle', `${home.name} ${verb} ${target.name}${result.attackerWins ? ' – byn föll' : ' – anfallet slogs tillbaka'}`, body);
+    const won = conquest?.taken ? ' – byn erövrad!' : result.attackerWins ? ' – seger' : ' – nederlag';
+    report(home.user_id, t, 'battle', `${home.name} ${verb} ${target.name}${won}`, body);
+    const fell = conquest?.taken ? ` – ${target.name} är förlorad` : result.attackerWins ? ' – byn föll' : ' – anfallet slogs tillbaka';
+    report(target.user_id, t, 'battle', `${home.name} ${verb} ${target.name}${fell}`, body);
     for (const homeId of homes.keys()) {
       if (homeId === target.id) continue;
       const h = getVillage(homeId);
@@ -402,6 +416,80 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         report(h.user_id, t, 'battle', `Din förstärkning i ${target.name} stred`, body);
       }
     }
+  }
+
+  // --- Expansion ------------------------------------------------------------------------------
+
+  /** How many villages a player may have, and how many they have or are about to found. */
+  function slotsOf(userId) {
+    const villages = q('SELECT id FROM villages WHERE user_id = ?').all(userId);
+    const allowed = 1 + villages.reduce((s, v) => s + expansionSlots(levelsOf(v.id).thing), 0);
+    const pending = q("SELECT COUNT(*) AS n FROM movements m JOIN villages v ON v.id = m.home_id WHERE m.kind = 'settle' AND v.user_id = ?").get(userId).n;
+    return { allowed, used: villages.length, pending, free: Math.max(0, allowed - villages.length - pending) };
+  }
+
+  function tileFree(x, y) {
+    return Math.abs(x) <= mapRadius && Math.abs(y) <= mapRadius && terrainAt(x, y) !== 'lake'
+      && !q('SELECT 1 FROM villages WHERE x = ? AND y = ?').get(x, y);
+  }
+
+  function arriveSettle(m, units, t) {
+    const home = getVillage(m.home_id);
+    if (!home) return;
+    const user = getUser(home.user_id);
+    const where = { name: 'Obebott land', x: m.to_x, y: m.to_y };
+    // The founding itself is counted in "pending" until now, so a free slot here means the one reserved for us.
+    const slots = slotsOf(user.id);
+    const ok = tileFree(m.to_x, m.to_y) && slots.used < slots.allowed;
+    if (!ok) {
+      const back = t + (t - m.started_at);
+      q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run('return', home.id, home.id, home.id, JSON.stringify(units), '{}', t, back);
+      report(user.id, t, 'settle', `Nybyggarna vände vid (${m.to_x}|${m.to_y})`, {
+        from: villageRef(home), to: where, founded: false,
+        reason: tileFree(m.to_x, m.to_y) ? 'Du har ingen ledig plats för en ny by.' : 'Någon annan hann före.',
+      });
+      return;
+    }
+    const n = villageCountName(user);
+    const vid = createVillageFor(user, n, { x: m.to_x, y: m.to_y }, t);
+    report(user.id, t, 'settle', `Ny by grundad: ${n}`, { from: villageRef(home), to: villageRef(getVillage(vid)), founded: true });
+  }
+
+  function villageCountName(user) {
+    const n = q('SELECT COUNT(*) AS n FROM villages WHERE user_id = ?').get(user.id).n;
+    return `${user.name}s ${['', 'andra', 'tredje', 'fjärde', 'femte', 'sjätte', 'sjunde', 'åttonde', 'nionde', 'tionde'][n] ?? `${n + 1}:e`} by`;
+  }
+
+  /** A jarl survived a winning attack: lower loyalty, and take the village when it reaches zero. */
+  function tryConquest(target, home, survivors, t) {
+    if (target.is_capital) return { taken: false, loyalty: Math.round(getVillage(target.id).loyalty), reason: 'Huvudgårdar kan inte erövras.' };
+    const attacker = getUser(home.user_id);
+    if (target.user_id === attacker.id) return null;
+    const before = getVillage(target.id).loyalty;
+    const after = Math.max(0, before - LOYALTY_PER_JARL * survivors.jarl);
+    q('UPDATE villages SET loyalty = ? WHERE id = ?').run(after, target.id);
+    if (after > 0) return { taken: false, loyalty: Math.round(after), before: Math.round(before) };
+    const slots = slotsOf(attacker.id);
+    if (slots.used + slots.pending >= slots.allowed) {
+      return { taken: false, loyalty: 0, before: Math.round(before), reason: 'Lojaliteten är noll, men du har ingen ledig plats för en ny by. Bygg ut Tingshuset.' };
+    }
+    // Troops that belonged to the village die with it; guests go home.
+    q('DELETE FROM units WHERE home_id = ? AND village_id != ?').run(target.id, target.id);
+    q('DELETE FROM movements WHERE home_id = ?').run(target.id);
+    for (const g of q('SELECT DISTINCT home_id FROM units WHERE village_id = ? AND home_id != ?').all(target.id, target.id)) {
+      const guestHome = getVillage(g.home_id);
+      const units = unitsMap(q('SELECT type, count FROM units WHERE village_id = ? AND home_id = ?').all(target.id, g.home_id));
+      q('DELETE FROM units WHERE village_id = ? AND home_id = ?').run(target.id, g.home_id);
+      returnArmy(target.id, guestHome, units, {}, t);
+    }
+    q('DELETE FROM units WHERE village_id = ?').run(target.id);
+    q('DELETE FROM build_queue WHERE village_id = ?').run(target.id);
+    q('DELETE FROM train_queue WHERE village_id = ?').run(target.id);
+    const name = target.user_id ? target.name : `${attacker.name}s läger`;
+    q('UPDATE villages SET user_id = ?, name = ?, npc_level = 0, loyalty = ?, is_capital = 0 WHERE id = ?')
+      .run(attacker.id, name, LOYALTY_AFTER_CONQUEST, target.id);
+    return { taken: true, loyalty: LOYALTY_AFTER_CONQUEST, before: Math.round(before) };
   }
 
   // --- World setup ----------------------------------------------------------------------------
@@ -444,12 +532,11 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     throw new GameError('Kartan är full.', 503);
   }
 
-  function createVillageFor(user, name) {
-    const t = clock();
-    const { x, y } = findHomeTile();
+  function createVillageFor(user, name, pos = null, t = clock(), capital = false) {
+    const { x, y } = pos ?? findHomeTile();
     const s = START_RESOURCES;
-    const id = Number(q('INSERT INTO villages (user_id, name, x, y, wood, stone, iron, food, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(user.id, name, x, y, s, s, s, s, t).lastInsertRowid);
+    const id = Number(q('INSERT INTO villages (user_id, name, x, y, wood, stone, iron, food, updated_at, is_capital) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(user.id, name, x, y, s, s, s, s, t, capital ? 1 : 0).lastInsertRowid);
     const insertB = q('INSERT INTO buildings (village_id, type, level) VALUES (?, ?, ?)');
     for (const [b, l] of Object.entries(START_BUILDINGS)) insertB.run(id, b, l);
     return id;
@@ -466,7 +553,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       const id = Number(q('INSERT INTO users (name, pass, clan, created_at, protected_until) VALUES (?, ?, ?, ?, ?)')
         .run(name, passHash, clan, t, until).lastInsertRowid);
       const user = getUser(id);
-      const vid = createVillageFor(user, `${name}s gård`);
+      const vid = createVillageFor(user, `${name}s gård`, null, t, true);
       return { userId: id, villageId: vid };
     });
   }
@@ -558,12 +645,14 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
   }
 
   const sendTroops = command((userId, vid, { x, y, kind, units }) => {
-    if (!['attack', 'raid', 'scout', 'reinforce'].includes(kind)) throw new GameError('Välj uppdrag.');
+    if (!MISSIONS.includes(kind)) throw new GameError('Välj uppdrag.');
     const home = ownVillage(userId, vid);
-    const target = targetAt(x, y);
-    if (target.id === home.id) throw new GameError('Trupperna står redan här.');
     const send = cleanUnits(units);
     if (!Object.keys(send).length) throw new GameError('Välj trupper att skicka.');
+    if (kind === 'settle') return sendSettlers(userId, home, Math.trunc(Number(x)), Math.trunc(Number(y)), send);
+    if (send.settler) throw new GameError('Nybyggare följer bara med för att grunda en by.');
+    const target = targetAt(x, y);
+    if (target.id === home.id) throw new GameError('Trupperna står redan här.');
     if (kind === 'scout' && Object.keys(send).some((t) => t !== 'scout')) throw new GameError('Bara spejare kan skickas på spaning.');
     if (kind !== 'scout' && kind !== 'reinforce' && Object.keys(send).every((t) => t === 'scout')) {
       throw new GameError('Spejare strider inte. Välj uppdraget Spana.');
@@ -573,6 +662,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       if (target.user_id === userId) throw new GameError('Du kan inte anfalla din egen by.');
       if (target.user_id) {
         const defender = getUser(target.user_id);
+        const me = getUser(userId);
+        if (me.alliance_id && me.alliance_id === defender.alliance_id) throw new GameError(`${defender.name} är med i ditt fölag.`);
         if (defender.protected_until > t) throw new GameError(`${defender.name} står under fridslöfte till ${new Date(defender.protected_until).toLocaleString('sv-SE')}.`);
         // Attacking another player ends your own protection.
         q('UPDATE users SET protected_until = 0 WHERE id = ? AND protected_until > ?').run(userId, t);
@@ -590,6 +681,23 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       .run(kind, vid, target.id, vid, JSON.stringify(send), '{}', t, t + ms);
     return { arrivesAt: t + ms };
   });
+
+  function sendSettlers(userId, home, x, y, send) {
+    if (Object.keys(send).some((t) => t !== 'settler') || send.settler !== SETTLERS_NEEDED) {
+      throw new GameError(`Skicka exakt ${SETTLERS_NEEDED} nybyggare, och inga andra trupper.`);
+    }
+    if (!tileFree(x, y)) throw new GameError(`Rutan (${x}|${y}) går inte att bebygga.`);
+    if (slotsOf(userId).free < 1) throw new GameError('Du har ingen ledig plats för en ny by. Var femte nivå på Tingshuset ger en plats.');
+    const t = clock();
+    settle(home.id, t);
+    const have = homeUnits(home.id);
+    if (have.settler < SETTLERS_NEEDED) throw new GameError(`Du har bara ${have.settler} nybyggare hemma.`);
+    setStack(home.id, home.id, 'settler', have.settler - SETTLERS_NEEDED);
+    const ms = scaled(travelTime(distance(home, { x, y }), armySpeed(send, getUser(userId).clan)));
+    q('INSERT INTO movements (kind, from_id, to_id, home_id, units, cargo, started_at, arrives_at, to_x, to_y) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run('settle', home.id, 0, home.id, JSON.stringify(send), '{}', t, t + ms, x, y);
+    return { arrivesAt: t + ms };
+  }
 
   function merchantsOf(vid) {
     const total = levelsOf(vid).market;
@@ -685,7 +793,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
       kind: m.kind,
       direction: m.to_id === vid && !outgoing ? 'in' : 'out',
       from: villageRef(from),
-      to: villageRef(to),
+      to: m.kind === 'settle' ? { name: 'Obebott land', x: m.to_x, y: m.to_y } : villageRef(to),
       units: visible ? units : null,
       cargo: visible || m.kind === 'trade' ? parse(m.cargo) : null,
       startedAt: m.started_at,
@@ -758,7 +866,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
           terrain: terrainAt(v.x, v.y), terrainName: TERRAIN[terrainAt(v.x, v.y)].name,
           terrainBonus: TERRAIN[terrainAt(v.x, v.y)].bonus,
           renown: renown(levels),
+          loyalty: Math.floor(v.loyalty),
+          isCapital: !!v.is_capital,
         },
+        slots: slotsOf(userId),
         resources: Object.fromEntries(RESOURCES.map((res) => [res, v[res]])),
         rates: { ...r, food: r.food - eat },
         grossFood: r.food,
@@ -785,11 +896,15 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     processDue(clock());
     const u = getUser(userId);
     if (!u) return null;
-    const villages = q('SELECT id, name, x, y FROM villages WHERE user_id = ? ORDER BY id').all(userId);
+    const villages = q('SELECT id, name, x, y, is_capital AS capital FROM villages WHERE user_id = ? ORDER BY is_capital DESC, id').all(userId);
     const unread = q('SELECT COUNT(*) AS n FROM reports WHERE user_id = ? AND read = 0').get(userId).n;
+    const unreadMessages = q('SELECT COUNT(*) AS n FROM messages WHERE to_id = ? AND read = 0 AND recipient_deleted = 0').get(userId).n;
+    const alliance = u.alliance_id ? q('SELECT id, name, tag FROM alliances WHERE id = ?').get(u.alliance_id) : null;
+    const invites = q('SELECT COUNT(*) AS n FROM alliance_invites WHERE user_id = ?').get(userId).n;
     return {
       id: u.id, name: u.name, clan: u.clan, clanName: CLANS[u.clan].name,
-      protectedUntil: u.protected_until, villages, unreadReports: unread,
+      protectedUntil: u.protected_until, villages, unreadReports: unread, unreadMessages,
+      alliance: alliance ? { ...alliance, role: u.alliance_role } : null, allianceInvites: invites,
     };
   }
 
@@ -797,7 +912,8 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     radius = Math.min(12, Math.max(1, Math.trunc(radius)));
     cx = Math.trunc(cx);
     cy = Math.trunc(cy);
-    const rows = q(`SELECT v.id, v.name, v.x, v.y, v.user_id, v.npc_level, u.name AS owner, u.clan,
+    const rows = q(`SELECT v.id, v.name, v.x, v.y, v.user_id, v.npc_level, u.name AS owner, u.clan, u.alliance_id,
+                      (SELECT tag FROM alliances a WHERE a.id = u.alliance_id) AS tag,
                       (SELECT COALESCE(SUM(level), 0) FROM buildings b WHERE b.village_id = v.id) AS renown
                     FROM villages v LEFT JOIN users u ON u.id = v.user_id
                     WHERE v.x BETWEEN ? AND ? AND v.y BETWEEN ? AND ?`)
@@ -810,7 +926,10 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
         const v = byPos.get(`${x},${y}`);
         tiles.push({
           x, y, terrain: out ? 'void' : terrainAt(x, y),
-          village: v ? { id: v.id, name: v.name, owner: v.owner, clan: v.clan, renown: v.renown, camp: v.npc_level || 0, userId: v.user_id } : null,
+          village: v ? {
+            id: v.id, name: v.name, owner: v.owner, clan: v.clan, renown: v.renown, camp: v.npc_level || 0,
+            userId: v.user_id, alliance: v.tag, allianceId: v.alliance_id,
+          } : null,
         });
       }
     }
@@ -819,6 +938,7 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
 
   function ranking() {
     return q(`SELECT u.name, u.clan, COUNT(DISTINCT v.id) AS villages,
+                (SELECT tag FROM alliances a WHERE a.id = u.alliance_id) AS alliance,
                 (SELECT COALESCE(SUM(b.level), 0) FROM buildings b JOIN villages v2 ON v2.id = b.village_id WHERE v2.user_id = u.id) AS renown
               FROM users u JOIN villages v ON v.user_id = u.id
               GROUP BY u.id ORDER BY renown DESC, u.created_at ASC LIMIT 100`).all()
@@ -840,11 +960,182 @@ export function createGame({ db, speed = 1, mapRadius = 40, protectionHours = 72
     q('DELETE FROM reports WHERE id = ? AND user_id = ?').run(id, userId);
   }
 
+  // --- Messages -------------------------------------------------------------------------------
+
+  function cleanText(v, max, what) {
+    const out = String(v ?? '').replace(/\r\n/g, '\n').trim();
+    if (!out) throw new GameError(`Skriv ${what}.`);
+    if (out.length > max) throw new GameError(`${what[0].toUpperCase()}${what.slice(1)} får vara högst ${max} tecken.`);
+    return out;
+  }
+
+  const sendMessage = (userId, { to, subject, body, alliance }) => tx(() => {
+    const me = getUser(userId);
+    subject = cleanText(subject || '(inget ämne)', 100, 'ett ämne');
+    body = cleanText(body, 5000, 'ett meddelande');
+    let recipients;
+    if (alliance) {
+      if (!me.alliance_id) throw new GameError('Du är inte med i något fölag.');
+      recipients = q('SELECT id FROM users WHERE alliance_id = ? AND id != ?').all(me.alliance_id, userId).map((r) => r.id);
+      if (!recipients.length) throw new GameError('Det finns inga andra i fölaget än.');
+      subject = `[${q('SELECT tag FROM alliances WHERE id = ?').get(me.alliance_id).tag}] ${subject}`;
+    } else {
+      const r = q('SELECT id FROM users WHERE name = ?').get(String(to ?? '').trim());
+      if (!r) throw new GameError('Det finns ingen hövding med det namnet.');
+      if (r.id === userId) throw new GameError('Du kan inte skriva till dig själv.');
+      recipients = [r.id];
+    }
+    const t = clock();
+    const recent = q('SELECT COUNT(*) AS n FROM messages WHERE from_id = ? AND created_at > ?').get(userId, t - 60_000).n;
+    if (recent >= 20) throw new GameError('Du skickar för många meddelanden. Vänta en minut.', 429);
+    const ins = q('INSERT INTO messages (from_id, to_id, subject, body, created_at) VALUES (?, ?, ?, ?, ?)');
+    for (const r of recipients) ins.run(userId, r, subject, body, t);
+    return { sent: recipients.length };
+  });
+
+  function messages(userId, box) {
+    if (box === 'out') {
+      return q(`SELECT m.id, m.subject, m.created_at, 1 AS read, u.name AS other FROM messages m LEFT JOIN users u ON u.id = m.to_id
+                WHERE m.from_id = ? AND m.sender_deleted = 0 ORDER BY m.created_at DESC, m.id DESC LIMIT 200`).all(userId);
+    }
+    return q(`SELECT m.id, m.subject, m.created_at, m.read, u.name AS other FROM messages m LEFT JOIN users u ON u.id = m.from_id
+              WHERE m.to_id = ? AND m.recipient_deleted = 0 ORDER BY m.created_at DESC, m.id DESC LIMIT 200`).all(userId);
+  }
+
+  function readMessage(userId, id) {
+    const m = q(`SELECT m.*, f.name AS from_name, r.name AS to_name FROM messages m
+                 LEFT JOIN users f ON f.id = m.from_id LEFT JOIN users r ON r.id = m.to_id WHERE m.id = ?`).get(id);
+    const mine = m && ((m.to_id === userId && !m.recipient_deleted) || (m.from_id === userId && !m.sender_deleted));
+    if (!mine) throw new GameError('Meddelandet hittades inte.', 404);
+    if (m.to_id === userId && !m.read) q('UPDATE messages SET read = 1 WHERE id = ?').run(id);
+    return { id: m.id, subject: m.subject, body: m.body, createdAt: m.created_at, from: m.from_name, to: m.to_name, incoming: m.to_id === userId };
+  }
+
+  function deleteMessage(userId, id) {
+    q('UPDATE messages SET recipient_deleted = 1 WHERE id = ? AND to_id = ?').run(id, userId);
+    q('UPDATE messages SET sender_deleted = 1 WHERE id = ? AND from_id = ?').run(id, userId);
+    q('DELETE FROM messages WHERE id = ? AND recipient_deleted = 1 AND (sender_deleted = 1 OR from_id IS NULL)').run(id);
+  }
+
+  // --- Alliances (fölag) -------------------------------------------------------------------------
+
+  function allianceOf(userId) {
+    const u = getUser(userId);
+    if (!u.alliance_id) throw new GameError('Du är inte med i något fölag.');
+    return u;
+  }
+
+  function requireLeader(userId) {
+    const u = allianceOf(userId);
+    if (u.alliance_role !== 'leader') throw new GameError('Bara fölagets ledare kan göra det.', 403);
+    return u;
+  }
+
+  const createAlliance = (userId, { name, tag }) => tx(() => {
+    if (getUser(userId).alliance_id) throw new GameError('Lämna ditt fölag först.');
+    name = String(name ?? '').trim().replace(/\s+/g, ' ');
+    tag = String(tag ?? '').trim();
+    if (!/^[\p{L}\p{N} '\-]{3,30}$/u.test(name)) throw new GameError('Namnet ska vara 3–30 tecken.');
+    if (!/^[\p{L}\p{N}]{2,5}$/u.test(tag)) throw new GameError('Förkortningen ska vara 2–5 bokstäver eller siffror.');
+    if (q('SELECT 1 FROM alliances WHERE name = ? OR tag = ?').get(name, tag)) throw new GameError('Namnet eller förkortningen är upptagen.', 409);
+    const id = Number(q('INSERT INTO alliances (name, tag, created_at) VALUES (?, ?, ?)').run(name, tag, clock()).lastInsertRowid);
+    q("UPDATE users SET alliance_id = ?, alliance_role = 'leader' WHERE id = ?").run(id, userId);
+    q('DELETE FROM alliance_invites WHERE user_id = ?').run(userId);
+    return { id };
+  });
+
+  const inviteToAlliance = (userId, name) => tx(() => {
+    const me = requireLeader(userId);
+    const u = q('SELECT * FROM users WHERE name = ?').get(String(name ?? '').trim());
+    if (!u) throw new GameError('Det finns ingen hövding med det namnet.');
+    if (u.alliance_id === me.alliance_id) throw new GameError(`${u.name} är redan med.`);
+    const members = q('SELECT COUNT(*) AS n FROM users WHERE alliance_id = ?').get(me.alliance_id).n;
+    if (members >= ALLIANCE_MAX_MEMBERS) throw new GameError(`Ett fölag kan ha högst ${ALLIANCE_MAX_MEMBERS} medlemmar.`);
+    q('INSERT OR IGNORE INTO alliance_invites (alliance_id, user_id, created_at) VALUES (?, ?, ?)').run(me.alliance_id, u.id, clock());
+    const a = q('SELECT * FROM alliances WHERE id = ?').get(me.alliance_id);
+    report(u.id, clock(), 'alliance', `Inbjudan till fölaget ${a.name} [${a.tag}]`, { alliance: { name: a.name, tag: a.tag }, by: me.name });
+    return { ok: true };
+  });
+
+  const answerInvite = (userId, allianceId, accept) => tx(() => {
+    const inv = q('SELECT * FROM alliance_invites WHERE alliance_id = ? AND user_id = ?').get(allianceId, userId);
+    if (!inv) throw new GameError('Inbjudan hittades inte.', 404);
+    q('DELETE FROM alliance_invites WHERE alliance_id = ? AND user_id = ?').run(allianceId, userId);
+    if (!accept) return { ok: true };
+    if (getUser(userId).alliance_id) throw new GameError('Lämna ditt fölag först.');
+    const members = q('SELECT COUNT(*) AS n FROM users WHERE alliance_id = ?').get(allianceId).n;
+    if (members >= ALLIANCE_MAX_MEMBERS) throw new GameError('Fölaget är fullt.');
+    q("UPDATE users SET alliance_id = ?, alliance_role = 'member' WHERE id = ?").run(allianceId, userId);
+    q('DELETE FROM alliance_invites WHERE user_id = ?').run(userId);
+    return { ok: true };
+  });
+
+  function removeMember(u) {
+    q("UPDATE users SET alliance_id = NULL, alliance_role = '' WHERE id = ?").run(u.id);
+    const rest = q('SELECT id, alliance_role FROM users WHERE alliance_id = ? ORDER BY created_at').all(u.alliance_id);
+    if (!rest.length) q('DELETE FROM alliances WHERE id = ?').run(u.alliance_id);
+    else if (!rest.some((r) => r.alliance_role === 'leader')) q("UPDATE users SET alliance_role = 'leader' WHERE id = ?").run(rest[0].id);
+  }
+
+  const leaveAlliance = (userId) => tx(() => {
+    removeMember(allianceOf(userId));
+    return { ok: true };
+  });
+
+  const kickMember = (userId, memberId) => tx(() => {
+    const me = requireLeader(userId);
+    const m = getUser(memberId);
+    if (!m || m.alliance_id !== me.alliance_id || m.id === userId) throw new GameError('Medlemmen hittades inte.', 404);
+    removeMember(m);
+    report(m.id, clock(), 'alliance', 'Du har lämnat fölaget', { by: me.name });
+    return { ok: true };
+  });
+
+  const setAllianceDescription = (userId, text) => tx(() => {
+    const me = requireLeader(userId);
+    const d = String(text ?? '').trim();
+    if (d.length > 2000) throw new GameError('Beskrivningen får vara högst 2000 tecken.');
+    q('UPDATE alliances SET description = ? WHERE id = ?').run(d, me.alliance_id);
+    return { ok: true };
+  });
+
+  const renownOfUser = (id) => q('SELECT COALESCE(SUM(b.level), 0) AS n FROM buildings b JOIN villages v ON v.id = b.village_id WHERE v.user_id = ?').get(id).n;
+
+  function allianceView(userId) {
+    const u = getUser(userId);
+    const invites = q(`SELECT a.id, a.name, a.tag FROM alliance_invites i JOIN alliances a ON a.id = i.alliance_id WHERE i.user_id = ?`).all(userId);
+    if (!u.alliance_id) return { alliance: null, invites };
+    const a = q('SELECT * FROM alliances WHERE id = ?').get(u.alliance_id);
+    const members = q('SELECT id, name, clan, alliance_role AS role FROM users WHERE alliance_id = ? ORDER BY created_at').all(a.id)
+      .map((m) => ({
+        ...m, clanName: CLANS[m.clan]?.name, renown: renownOfUser(m.id),
+        villages: q('SELECT name, x, y FROM villages WHERE user_id = ? ORDER BY is_capital DESC, id').all(m.id),
+      }));
+    const pending = q('SELECT u.name FROM alliance_invites i JOIN users u ON u.id = i.user_id WHERE i.alliance_id = ?').all(a.id).map((r) => r.name);
+    return {
+      alliance: { id: a.id, name: a.name, tag: a.tag, description: a.description, members, pending, role: u.alliance_role },
+      invites,
+    };
+  }
+
+  function allianceRanking() {
+    return q('SELECT id, name, tag FROM alliances').all()
+      .map((a) => {
+        const ids = q('SELECT id FROM users WHERE alliance_id = ?').all(a.id).map((r) => r.id);
+        return { ...a, members: ids.length, renown: ids.reduce((s, id) => s + renownOfUser(id), 0) };
+      })
+      .sort((x, y) => y.renown - x.renown)
+      .slice(0, 100)
+      .map((a, i) => ({ rank: i + 1, ...a }));
+  }
+
   return {
+    sendMessage, messages, readMessage, deleteMessage,
+    createAlliance, inviteToAlliance, answerInvite, leaveAlliance, kickMember, setAllianceDescription, allianceView, allianceRanking,
     db, speed, mapRadius, tx, processDue, ensureWorld, createPlayer, settle,
     build, cancelBuild, train, sendTroops, sendResources, returnTroops, renameVillage,
     villageState, me, map, ranking, reports, readReport, deleteReport,
     // Exposed for tests.
-    _internal: { getVillage, levelsOf, homeUnits, upkeepOf },
+    _internal: { getVillage, levelsOf, homeUnits, upkeepOf, slotsOf },
   };
 }

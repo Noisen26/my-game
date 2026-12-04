@@ -76,6 +76,10 @@ export const BUILDINGS = {
     name: 'Marknad', max: 20, cost: [160, 140, 100, 60], time: 600, req: { hall: 3, storehouse: 2 },
     desc: 'Varje nivå ger en köpman som kan frakta råvaror till andra byar.',
   },
+  thing: {
+    name: 'Tingshus', max: 20, cost: [320, 360, 300, 220], time: 1200, req: { hall: 5, storehouse: 3 },
+    desc: 'Här samlas tinget. Tränar nybyggare och jarlar. Var femte nivå ger plats för ytterligare en by.',
+  },
 };
 
 export const BUILDING_ORDER = Object.keys(BUILDINGS);
@@ -112,7 +116,30 @@ export const UNITS = {
     cost: [300, 200, 420, 150], time: 2400, req: { yard: 10, smithy: 10 },
     desc: 'Fruktad elitkrigare. Enormt anfall, svagt försvar.',
   },
+  settler: {
+    name: 'Nybyggare', at: 'thing', atk: 0, def: 10, speed: 5, carry: 0, upkeep: 1,
+    cost: [400, 450, 400, 350], time: 3600, req: { thing: 1 },
+    desc: 'Tre nybyggare kan grunda en ny by på en tom ruta. Kräver en ledig plats för en by.',
+  },
+  jarl: {
+    name: 'Jarl', at: 'thing', atk: 40, def: 40, speed: 4, carry: 0, upkeep: 4,
+    cost: [1500, 1200, 1500, 1000], time: 7200, req: { thing: 5 },
+    desc: 'Varje jarl som överlever ett segerrikt anfall sänker byns lojalitet med 25. Vid noll tar du över byn.',
+  },
 };
+
+// Expansion: settlers found new villages, jarls conquer existing ones.
+export const SETTLERS_NEEDED = 3;
+export const LOYALTY_PER_JARL = 25;
+export const LOYALTY_REGEN = 2; // per hour, before game speed
+export const LOYALTY_AFTER_CONQUEST = 10;
+
+/** Extra villages one village's Tingshus allows: one per five levels. */
+export function expansionSlots(thingLevel) {
+  return Math.floor(thingLevel / 5);
+}
+
+export const ALLIANCE_MAX_MEMBERS = 30;
 
 export const UNIT_ORDER = Object.keys(UNITS);
 

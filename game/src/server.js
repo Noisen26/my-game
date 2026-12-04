@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { openDb } from './db.js';
 import { createGame, GameError } from './engine.js';
-import { BUILDINGS, UNITS, CLANS, RESOURCES, RESOURCE_NAMES, TERRAIN, MERCHANT_SPEED, BUILDING_ORDER, UNIT_ORDER } from './rules.js';
+import { BUILDINGS, UNITS, CLANS, RESOURCES, RESOURCE_NAMES, TERRAIN, MERCHANT_SPEED, BUILDING_ORDER, UNIT_ORDER, SETTLERS_NEEDED, LOYALTY_PER_JARL } from './rules.js';
 
 const SESSION_DAYS = 30;
 const COOKIE = 'rr_session';
@@ -127,6 +127,8 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
     buildings: Object.fromEntries(BUILDING_ORDER.map((b) => [b, { name: BUILDINGS[b].name, desc: BUILDINGS[b].desc, max: BUILDINGS[b].max }])),
     units: Object.fromEntries(UNIT_ORDER.map((u) => [u, UNITS[u]])),
     unitOrder: UNIT_ORDER,
+    settlersNeeded: SETTLERS_NEEDED,
+    loyaltyPerJarl: LOYALTY_PER_JARL,
     terrain: TERRAIN,
   };
 
@@ -168,6 +170,18 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
   route('POST', /^\/api\/village\/(?<id>\d+)\/trade$/, true, ({ user, p, body }) => game.sendResources(user, vid(p), body));
   route('POST', /^\/api\/village\/(?<id>\d+)\/rename$/, true, ({ user, p, body }) => game.renameVillage(user, vid(p), body.name));
   route('POST', /^\/api\/troops\/return$/, true, ({ user, body }) => game.returnTroops(user, Number(body.station), Number(body.home)));
+  route('GET', /^\/api\/messages$/, true, ({ user, url }) => ({ messages: game.messages(user, url.searchParams.get('box')) }));
+  route('GET', /^\/api\/messages\/(?<id>\d+)$/, true, ({ user, p }) => game.readMessage(user, vid(p)));
+  route('POST', /^\/api\/messages$/, true, ({ user, body }) => game.sendMessage(user, body));
+  route('DELETE', /^\/api\/messages\/(?<id>\d+)$/, true, ({ user, p }) => (game.deleteMessage(user, vid(p)), { ok: true }));
+  route('GET', /^\/api\/alliance$/, true, ({ user }) => game.allianceView(user));
+  route('POST', /^\/api\/alliance$/, true, ({ user, body }) => game.createAlliance(user, body));
+  route('POST', /^\/api\/alliance\/invite$/, true, ({ user, body }) => game.inviteToAlliance(user, body.name));
+  route('POST', /^\/api\/alliance\/answer$/, true, ({ user, body }) => game.answerInvite(user, Number(body.alliance), !!body.accept));
+  route('POST', /^\/api\/alliance\/leave$/, true, ({ user }) => game.leaveAlliance(user));
+  route('POST', /^\/api\/alliance\/kick$/, true, ({ user, body }) => game.kickMember(user, Number(body.member)));
+  route('POST', /^\/api\/alliance\/description$/, true, ({ user, body }) => game.setAllianceDescription(user, body.description));
+  route('GET', /^\/api\/alliances$/, true, () => ({ alliances: game.allianceRanking() }));
   route('GET', /^\/api\/map$/, true, ({ url }) => game.map(Number(url.searchParams.get('x')) || 0, Number(url.searchParams.get('y')) || 0, Number(url.searchParams.get('r')) || 7));
   route('GET', /^\/api\/ranking$/, true, () => ({ players: game.ranking() }));
   route('GET', /^\/api\/reports$/, true, ({ user }) => ({ reports: game.reports(user) }));
