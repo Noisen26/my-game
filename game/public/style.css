@@ -147,7 +147,8 @@ table.list tr.danger td { color: #ffb4a3; }
 table.list tr.unread td:first-child { font-weight: 700; }
 table.list tr.unread td:first-child::before { content: "● "; color: var(--gold); }
 table.list tr.me td { color: var(--gold); }
-.panel table.list tbody tr[class=""]:hover, .panel table.list tbody tr.unread:hover { background: #3a2d21; cursor: default; }
+.panel table.list tbody tr.clickable { cursor: pointer; }
+.panel table.list tbody tr.clickable:hover { background: #3a2d21; }
 .units tr.locked { opacity: 0.6; }
 .stats { white-space: nowrap; font-size: 0.85rem; }
 .train { display: flex; gap: 6px; align-items: center; }
@@ -159,7 +160,11 @@ table.battle td:first-child { text-align: left; }
 .loss { color: var(--red); font-weight: 700; }
 .report-nav { display: flex; justify-content: space-between; }
 #app .panel table.list tbody tr { transition: background 0.1s; }
-.panel table.list tbody tr.unread, .panel table.list tbody tr:has(td) { cursor: pointer; }
+.uname { display: block; font-size: 0.7rem; font-weight: 400; }
+.cardlabel { display: none; }
+.lackline { color: var(--red); }
+.quests ul { margin: 4px 0 0; padding-left: 20px; }
+.rename input { flex: 1; font-size: 1.3rem; }
 
 /* Map */
 .map-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
@@ -201,9 +206,25 @@ label.unit-pick > input { width: 6em; margin: 0; display: inline-block; }
 @media (max-width: 860px) {
   .forms, .map-layout { grid-template-columns: 1fr; }
   .clans { grid-template-columns: 1fr; }
-  .res { min-width: 0; flex: 1 1 40%; }
-  .tile-info { position: static; }
+  .top { padding: 8px 12px; }
+  .resbar { gap: 4px; padding: 6px 8px; }
+  .res { min-width: 0; flex: 1 1 45%; padding: 3px 8px; gap: 4px; }
+  .res .icon { font-size: 1rem; }
+  .res .amount { font-size: 0.95rem; }
+  .res .cap { display: none; }
+  .tabs { padding: 10px 8px 0; gap: 4px; }
+  .tabs button { padding: 6px 9px; font-size: 0.9rem; }
+  .content { padding: 12px 10px 60px; }
+  .tile-info { position: static; scroll-margin-top: 90px; }
+  /* The troop table becomes one card per unit. */
+  .units thead { display: none; }
+  .units tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid #3a2e22; }
+  .units td { border: none !important; padding: 0 !important; }
+  .units td:first-child, .units td:nth-child(4), .units td:nth-child(5) { grid-column: 1 / -1; }
   .units .stats { white-space: normal; }
+  .cardlabel { display: inline; color: var(--muted); }
+  .uname { display: none; }
+  table.battle { font-size: 0.85rem; }
 }
 
 /* Messages and alliances */

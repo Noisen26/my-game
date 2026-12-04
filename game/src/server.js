@@ -7,26 +7,34 @@ import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { openDb } from './db.js';
 import { createGame, GameError } from './engine.js';
-import { BUILDINGS, UNITS, CLANS, RESOURCES, RESOURCE_NAMES, TERRAIN, MERCHANT_SPEED, BUILDING_ORDER, UNIT_ORDER, SETTLERS_NEEDED, LOYALTY_PER_JARL } from './rules.js';
+import { BUILDINGS, UNITS, CLANS, RESOURCES, RESOURCE_NAMES, TERRAIN, MERCHANT_SPEED, BUILDING_ORDER, UNIT_ORDER, SETTLERS_NEEDED, LOYALTY_PER_JARL, CAMP, cleanPlayerText, LATIN_NAME } from './rules.js';
 
 const SESSION_DAYS = 30;
 const COOKIE = 'rr_session';
 
 // --- Passwords and sessions -------------------------------------------------------------------
 
-export function hashPassword(password) {
+// Async scrypt keeps the event loop free while a password is hashed.
+const scrypt = (password, salt, len) => new Promise((resolve, reject) =>
+  crypto.scrypt(password, salt, len, (err, key) => (err ? reject(err) : resolve(key))));
+
+export async function hashPassword(password) {
   const salt = crypto.randomBytes(16);
-  const key = crypto.scryptSync(password, salt, 64);
+  const key = await scrypt(password, salt, 64);
   return `scrypt$${salt.toString('base64')}$${key.toString('base64')}`;
 }
 
-export function checkPassword(password, stored) {
+export async function checkPassword(password, stored) {
   const [scheme, salt, key] = String(stored).split('$');
   if (scheme !== 'scrypt' || !salt || !key) return false;
   const want = Buffer.from(key, 'base64');
-  const got = crypto.scryptSync(password, Buffer.from(salt, 'base64'), want.length);
+  const got = await scrypt(password, Buffer.from(salt, 'base64'), want.length);
   return crypto.timingSafeEqual(want, got);
 }
+
+// Checked against when the name is unknown, so a wrong name takes as long as a wrong password.
+let dummyHash;
+const getDummyHash = async () => (dummyHash ??= await hashPassword(crypto.randomBytes(16).toString('hex')));
 
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
@@ -48,59 +56,99 @@ function send(res, status, body, headers = {}) {
   res.end(data);
 }
 
+class TooLarge extends GameError {}
+
 function readJson(req, limit = 32 * 1024) {
   return new Promise((resolve, reject) => {
     const type = req.headers['content-type'] || '';
-    // Requiring JSON blocks cross-site form posts (which cannot send this content type without CORS).
+    const declared = Number(req.headers['content-length'] || 0);
+    const chunked = !!req.headers['transfer-encoding'];
+    // A body-less POST (like logout) needs no content type. Anything with a body must be JSON, which
+    // blocks cross-site form posts (they cannot send this content type without CORS).
+    if (!declared && !chunked) return resolve({});
     if (!type.startsWith('application/json')) return reject(new GameError('Fel innehållstyp.', 415));
+    if (declared > limit) return reject(new TooLarge('För stor förfrågan.', 413));
     let size = 0;
+    let done = false;
     const chunks = [];
     req.on('data', (c) => {
+      if (done) return;
       size += c.length;
       if (size > limit) {
-        reject(new GameError('För stor förfrågan.', 413));
-        req.destroy();
+        done = true;
+        reject(new TooLarge('För stor förfrågan.', 413));
       } else chunks.push(c);
     });
     req.on('end', () => {
+      if (done) return;
+      let value;
       try {
-        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+        value = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
       } catch {
-        reject(new GameError('Ogiltig JSON.'));
+        return reject(new GameError('Ogiltig JSON.'));
       }
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return reject(new GameError('Förfrågan ska vara ett JSON-objekt.'));
+      resolve(value);
     });
     req.on('error', reject);
   });
+}
+
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
 }
 
 function cookies(req) {
   const out = {};
   for (const part of (req.headers.cookie || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    const value = safeDecode(part.slice(i + 1).trim());
+    if (value !== null) out[part.slice(0, i).trim()] = value;
   }
   return out;
 }
 
-function rateLimiter(max, windowMs) {
+function rateLimiter(max, windowMs, clock = () => Date.now()) {
   const hits = new Map();
+  let lastPrune = 0;
   return (key) => {
-    const t = Date.now();
+    const t = clock();
+    if (t - lastPrune > windowMs) {
+      // Drop keys whose hits have all expired, instead of forgetting everyone at once.
+      for (const [k, list] of hits) if (t - list[list.length - 1] >= windowMs) hits.delete(k);
+      lastPrune = t;
+    }
     const list = (hits.get(key) || []).filter((x) => t - x < windowMs);
     list.push(t);
     hits.set(key, list);
-    if (hits.size > 10_000) hits.clear();
     return list.length <= max;
   };
 }
 
-const NAME_RE = /^[\p{L}\p{N}_\- ]{3,20}$/u;
+const NAME_HELP = 'Namnet ska vara 3–20 tecken: bokstäver, siffror, mellanslag, apostrof, - och _.';
+const cleanName = (value) => cleanPlayerText(String(value ?? ''));
 
 // --- App --------------------------------------------------------------------------------------
 
-export function createApp({ game, publicDir = config.publicDir, cookieSecure = config.cookieSecure, clock = () => Date.now() }) {
+export function createApp({ game, publicDir = config.publicDir, cookieSecure = config.cookieSecure, trustProxy = config.trustProxy, clock = () => Date.now() }) {
   const db = game.db;
-  const authLimit = rateLimiter(20, 10 * 60_000);
+  const loginLimit = rateLimiter(10, 10 * 60_000);
+  const loginIpLimit = rateLimiter(60, 10 * 60_000);
+  const registerLimit = rateLimiter(5, 60 * 60_000);
+
+  // Behind a reverse proxy every request comes from the proxy, so trust its X-Forwarded-For if told to.
+  function clientIp(req) {
+    if (trustProxy) {
+      const fwd = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
+      if (fwd) return fwd;
+    }
+    return req.socket.remoteAddress || '';
+  }
 
   function startSession(userId) {
     const token = crypto.randomBytes(32).toString('base64url');
@@ -130,6 +178,7 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
     settlersNeeded: SETTLERS_NEEDED,
     loyaltyPerJarl: LOYALTY_PER_JARL,
     terrain: TERRAIN,
+    campUnits: Object.fromEntries([1, 2, 3].map((l) => [l, CAMP.units(l)])),
   };
 
   const routes = [];
@@ -139,19 +188,24 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
   route('GET', /^\/api\/rules$/, false, () => rules);
 
   route('POST', /^\/api\/register$/, false, async ({ req, body }) => {
-    if (!authLimit(req.socket.remoteAddress)) throw new GameError('För många försök. Vänta en stund.', 429);
-    const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
+    const name = cleanName(body.name);
     const password = String(body.password ?? '');
-    if (!NAME_RE.test(name)) throw new GameError('Namnet ska vara 3–20 tecken: bokstäver, siffror, mellanslag, - och _.');
-    if (password.length < 8 || password.length > 200) throw new GameError('Lösenordet ska vara minst 8 tecken.');
-    const { userId } = game.createPlayer({ name, passHash: hashPassword(password), clan: String(body.clan) });
+    if ([...name].length < 3 || [...name].length > 20 || !LATIN_NAME.test(name)) throw new GameError(NAME_HELP);
+    if (password.length < 8 || password.length > 200) throw new GameError('Lösenordet ska vara 8–200 tecken.');
+    if (!registerLimit(clientIp(req))) throw new GameError('För många nya konton härifrån. Vänta en stund.', 429);
+    const passHash = await hashPassword(password);
+    const { userId } = game.createPlayer({ name, passHash, clan: String(body.clan) });
     return { status: 201, body: { ok: true }, headers: { 'Set-Cookie': startSession(userId) } };
   });
 
   route('POST', /^\/api\/login$/, false, async ({ req, body }) => {
-    if (!authLimit(req.socket.remoteAddress)) throw new GameError('För många försök. Vänta en stund.', 429);
-    const user = db.prepare('SELECT id, pass FROM users WHERE name = ?').get(String(body.name ?? '').trim());
-    if (!user || !checkPassword(String(body.password ?? ''), user.pass)) throw new GameError('Fel namn eller lösenord.', 401);
+    const name = cleanName(body.name);
+    const ip = clientIp(req);
+    if (!loginIpLimit(ip) || !loginLimit(`${ip}|${name.toLowerCase()}`)) throw new GameError('För många försök. Vänta en stund.', 429);
+    const password = String(body.password ?? '').slice(0, 200);
+    const user = db.prepare('SELECT id, pass FROM users WHERE name = ?').get(name);
+    const ok = await checkPassword(password, user ? user.pass : await getDummyHash());
+    if (!user || !ok) throw new GameError('Fel namn eller lösenord.', 401);
     return { body: { ok: true }, headers: { 'Set-Cookie': startSession(user.id) } };
   });
 
@@ -205,7 +259,8 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
 
   function serveStatic(req, res, url) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
-    let rel = decodeURIComponent(url.pathname);
+    let rel = safeDecode(url.pathname);
+    if (rel === null || rel.includes('\0')) return send(res, 400, 'Bad request');
     if (rel === '/') rel = '/index.html';
     const file = path.normalize(path.join(publicDir, rel));
     if (!file.startsWith(publicDir + path.sep)) return send(res, 404, 'Not found');
@@ -230,6 +285,12 @@ export function createApp({ game, publicDir = config.publicDir, cookieSecure = c
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       return serveStatic(req, res, url);
     } catch (e) {
+      if (e instanceof TooLarge) {
+        // Answer first, then stop reading the rest of the oversized body.
+        res.setHeader('Connection', 'close');
+        send(res, 413, { error: e.message });
+        return req.resume();
+      }
       if (e instanceof GameError) return send(res, e.status, { error: e.message });
       console.error(e);
       return send(res, 500, { error: 'Något gick fel på servern.' });
@@ -250,6 +311,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error('tick failed', e);
     }
   }, 1000);
+  const tidy = () => {
+    try {
+      game.cleanup();
+    } catch (e) {
+      console.error('cleanup failed', e);
+    }
+  };
+  tidy();
+  setInterval(tidy, 3600_000).unref();
   http.createServer(createApp({ game })).listen(config.port, () => {
     console.log(`Runriket kör på http://localhost:${config.port} (hastighet ${config.speed}x)`);
   });

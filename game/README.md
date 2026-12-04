@@ -25,6 +25,7 @@ npm test           # 27 tester av regler, motor och API
 | `MAP_RADIUS` | 40 | Kartan går från −40 till +40 på båda axlarna (81 × 81 rutor) |
 | `PROTECTION_HOURS` | 72 | Fridslöfte för nya spelare, före hastighet |
 | `COOKIE_SECURE` | av | Sätt `1` bakom HTTPS |
+| `TRUST_PROXY` | av | Sätt `1` bakom en omvänd proxy, så att inloggningsspärren räknar per besökare (X-Forwarded-For) |
 
 ## Vad som finns
 
@@ -38,8 +39,8 @@ npm test           # 27 tester av regler, motor och API
 | **Karta** | Genererad terräng med sjöar som inte kan bebos. Rövarläger i tre styrkor som fyller på sina trupper över tid. Nya spelare placeras i en växande ring runt mitten. |
 | **Uppdrag** | Plundra (kort strid, båda sidor förlorar en del), Anfall (förloraren utplånas), Spana (råvaror, trupper och byggnader) och Förstärk. Förstärkningar kan kallas hem eller skickas hem. |
 | **Strid** | Anfallsstyrka mot försvarsstyrka, där palissaden ger både grundförsvar och procent. Förlusterna följer styrkekvoten. Jordkällaren gömmer råvaror från plundrare. |
-| **Fler byar** | Var femte nivå på Tingshuset ger plats för en by till. Tre nybyggare grundar en ny by på en tom ruta. Platsen reserveras medan de är på väg. |
-| **Erövring** | Varje jarl som överlever ett segerrikt anfall sänker byns lojalitet med 25. Vid noll tar anfallaren över byn (om det finns en ledig plats). Lojaliteten återhämtar sig med 2 per timme, så anfallen måste komma i tät följd. Varje spelares första by är en huvudgård som inte kan erövras. Rövarläger kan också erövras. Plundring erövrar aldrig. |
+| **Fler byar** | Var femte nivå på Tingshuset **i huvudgården** ger plats för en by till (Tingshus i andra byar ger inga platser, så att erövrade byar inte kan föda en lavin av nya). Tre nybyggare grundar en ny by på en tom ruta. Platsen reserveras medan de är på väg. |
+| **Erövring** | Varje jarl som överlever ett segerrikt anfall sänker byns lojalitet med 25. Vid noll tar anfallaren över byn (om det finns en ledig plats), och en jarl stannar kvar. Byn börjar på 50 i lojalitet, så den kan inte genast tas tillbaka. Byns trupper och köpmän ute i världen går förlorade, och alla som berörs får en rapport. Lojaliteten återhämtar sig med 2 per timme, så anfallen måste komma i tät följd. Varje spelares första by är en huvudgård som inte kan erövras. Rövarläger kan också erövras. Plundring erövrar aldrig. |
 | **Fölag** | Allianser med namn och förkortning, ledare, inbjudningar, uteslutning och beskrivning. Medlemmar kan inte anfalla varandra, syns med grön ram på kartan och kan skriva till hela fölaget. Ledarskapet går vidare om ledaren lämnar. Egen topplista för fölag. |
 | **Meddelanden** | Inkorg och skickat mellan spelare, svara, radera och skriv direkt från kartan eller fölagslistan. Gräns mot spam: 20 meddelanden per minut. |
 | **Handel** | Marknaden ger köpmän som fraktar råvaror till andra spelares byar och sedan vänder hem. |

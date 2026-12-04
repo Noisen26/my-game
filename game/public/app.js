@@ -21,12 +21,14 @@ const S = {
   alliance: null,
   rankingKind: 'players',
   refreshing: false,
+  dirty: false, // the player has typed into a form since the last render
+  renaming: false,
 };
 
 const RES_ICON = { wood: '🪵', stone: '🪨', iron: '⛓️', food: '🌾' };
 const BUILDING_ICON = {
   hall: '🛖', lumber: '🪓', quarry: '⛏️', mine: '⚒️', farm: '🌾', storehouse: '📦', cellar: '🕳️',
-  wall: '🪵', yard: '🛡️', smithy: '🔨', stable: '🐎', market: '⚖️', thing: '🏛️',
+  wall: '🛡️', yard: '🎯', smithy: '🔨', stable: '🐎', market: '⚖️', thing: '🏛️',
 };
 const UNIT_ICON = { spear: '🔱', axe: '🪓', archer: '🏹', scout: '👁️', rider: '🐎', berserker: '🐻', settler: '🧺', jarl: '👑' };
 const KIND_NAME = {
@@ -80,6 +82,7 @@ function toast(msg, bad = false) {
 }
 
 async function api(method, path, body) {
+  if (body === undefined && method === 'POST') body = {};
   const res = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -92,7 +95,9 @@ async function api(method, path, body) {
       S.me = null;
       render();
     }
-    throw new Error(data.error || `Fel ${res.status}`);
+    const err = new Error(data.error || `Fel ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
@@ -100,8 +105,8 @@ async function api(method, path, body) {
 async function act(method, path, body, okMsg) {
   try {
     const out = await api(method, path, body);
-    if (okMsg) toast(okMsg);
-    await refresh();
+    if (okMsg) toast(typeof okMsg === 'function' ? okMsg(out) : okMsg);
+    await refresh(true);
     return out;
   } catch (e) {
     toast(e.message, true);
@@ -140,9 +145,12 @@ async function loadMe() {
   if (user && (!S.vid || !user.villages.some((v) => v.id === S.vid))) S.vid = user.villages[0]?.id ?? null;
 }
 
-async function refresh() {
+// force: re-render even if the player is typing (after their own action or a village switch).
+// The 20-second auto refresh leaves half-filled forms alone; the numbers still tick locally.
+async function refresh(force = false) {
   if (!S.me || !S.vid || S.refreshing) return;
   S.refreshing = true;
+  let retry = false;
   try {
     const t0 = Date.now();
     const [v] = await Promise.all([api('GET', `/api/village/${S.vid}`), loadMe()]);
@@ -151,15 +159,26 @@ async function refresh() {
     S.fetchedAt = Date.now();
     if (!S.mapCenter) S.mapCenter = { x: v.village.x, y: v.village.y };
     if (S.tab === 'map') await loadMap();
-    if (S.tab === 'reports') await loadReports();
+    if (S.tab === 'reports' && !S.report) await loadReports();
     if (S.tab === 'alliance') await loadAlliance();
-    renderGame();
+    if (force || !S.dirty) renderGame();
   } catch (e) {
-    if (S.me) toast(e.message, true);
+    if (e.status === 404 && S.me) {
+      // The village was conquered (or is gone): fall back to one we still own.
+      const lost = S.v && S.v.village.id === S.vid ? S.v.village.name : null;
+      S.vid = null;
+      S.renaming = false;
+      await loadMe().catch(() => {});
+      toast(lost ? `${lost} är inte längre din by.` : 'Byn finns inte längre.', true);
+      retry = !!S.vid;
+    } else if (S.me) toast(e.message, true);
   } finally {
     S.refreshing = false;
   }
+  if (retry) await refresh(true);
 }
+
+const clampMap = (n) => Math.max(-S.rules.mapRadius, Math.min(S.rules.mapRadius, Math.round(Number(n) || 0)));
 
 async function loadMap() {
   const c = S.mapCenter;
@@ -189,7 +208,8 @@ function renderLogin() {
     e.preventDefault();
     try {
       await api('POST', path, getBody());
-      await start();
+      // A fresh page: nothing from an earlier session stays in memory.
+      location.reload();
     } catch (err) {
       toast(err.message, true);
     }
@@ -234,6 +254,7 @@ function renderGame() {
   ];
   const scrollY = window.scrollY;
   const protectedLeft = S.me.protectedUntil - now();
+  S.dirty = false;
 
   app.replaceChildren(
     h('header', { class: 'top' },
@@ -242,7 +263,7 @@ function renderGame() {
         h('span', {}, S.me.name, S.me.alliance ? ` [${S.me.alliance.tag}]` : '', ' · ', S.me.clanName),
         protectedLeft > 0 ? h('span', { class: 'shield', title: 'Andra spelare kan inte anfalla dig. Fridslöftet bryts om du själv anfaller en spelare.' }, '🛡️ Fridslöfte ', countdown(S.me.protectedUntil)) : null,
         S.me.villages.length > 1
-          ? h('select', { onchange: (e) => { S.vid = Number(e.target.value); refresh(); } },
+          ? h('select', { onchange: (e) => { S.vid = Number(e.target.value); S.renaming = false; refresh(true); } },
             S.me.villages.map((x) => h('option', { value: x.id, selected: x.id === S.vid }, `${x.capital ? '★ ' : ''}${x.name} (${x.x}|${x.y})`)))
           : null,
         h('button', { class: 'link', onclick: logout }, 'Logga ut'))),
@@ -289,9 +310,8 @@ function renderTab() {
 
 async function logout() {
   await api('POST', '/api/logout').catch(() => {});
-  S.me = null;
-  S.v = null;
-  render();
+  // Reload so no state from this account is left for the next one.
+  location.reload();
 }
 
 // --- Village ------------------------------------------------------------------------------------
@@ -325,8 +345,8 @@ function renderVillage() {
 
   return [
     h('section', { class: 'village-head' },
-      h('h1', {}, v.village.name,
-        h('button', { class: 'link small', onclick: renameVillage, title: 'Byt namn' }, '✎')),
+      S.renaming ? renderRename() : h('h1', {}, v.village.name,
+        h('button', { class: 'link small', onclick: () => { S.renaming = true; renderGame(); document.querySelector('.rename input')?.select(); }, title: 'Byt namn' }, '✎')),
       h('p', { class: 'muted' },
         `(${v.village.x}|${v.village.y}) · ${v.village.terrainName}`,
         bonus ? ` · +15 % ${S.rules.resources.find((r) => r.key === bonus).name.toLowerCase()}` : '',
@@ -334,6 +354,7 @@ function renderVillage() {
         v.village.isCapital ? ' · ★ Huvudgård' : ` · Lojalitet ${v.village.loyalty} %`,
         ` · Byar ${v.slots.used}/${v.slots.allowed}`,
         v.upkeep > 0 ? ` · Trupperna äter ${fmtNum(v.upkeep)} föda/h` : '')),
+    renderQuests(),
     queue.length
       ? h('section', { class: 'panel' },
         h('h2', {}, `Byggkö (${queue.length}/${v.buildQueueMax})`),
@@ -371,9 +392,43 @@ function renderVillage() {
   ];
 }
 
-async function renameVillage() {
-  const name = prompt('Nytt namn på byn:', S.v.village.name);
-  if (name && name !== S.v.village.name) await act('POST', `/api/village/${S.vid}/rename`, { name }, 'Byn har fått nytt namn.');
+function renderRename() {
+  const input = h('input', { value: S.v.village.name, maxlength: 30, required: true, 'aria-label': 'Byns namn' });
+  const cancel = () => { S.renaming = false; renderGame(); };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape') cancel(); });
+  return h('form', {
+    class: 'rename row',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      if (input.value.trim() === S.v.village.name) return cancel();
+      S.renaming = false;
+      if (!(await act('POST', `/api/village/${S.vid}/rename`, { name: input.value }, 'Byn har fått nytt namn.'))) { S.renaming = true; renderGame(); }
+    },
+  }, input, h('button', { class: 'primary' }, 'Spara'), h('button', { type: 'button', class: 'link', onclick: cancel }, 'Avbryt'));
+}
+
+// A short list of first goals for new players. Hidden for good once dismissed or done.
+function renderQuests() {
+  if (localStorage.getItem('rr_quests_hidden') === '1') return null;
+  const lvl = Object.fromEntries(S.v.buildings.map((b) => [b.type, b.level]));
+  const home = (t) => S.v.units.find((u) => u.type === t)?.home ?? 0;
+  const steps = [
+    ['Bygg ut skogshuggare, stenbrott och gruva till nivå 2', lvl.lumber >= 2 && lvl.quarry >= 2 && lvl.mine >= 2],
+    ['Bygg ut gården till nivå 3, så att det finns föda för trupper', lvl.farm >= 3],
+    ['Bygg ut förrådet till nivå 3', lvl.storehouse >= 3],
+    ['Bygg en övningsplats och träna några krigare', lvl.yard >= 1 && S.v.units.some((u) => u.type !== 'settler' && u.home > 0)],
+    ['Bygg en palissad som skydd', lvl.wall >= 1],
+    ['Spana på ett rövarläger (⛺ på kartan) och plundra det', home('scout') > 0 || lvl.wall >= 3],
+    ['Bygg en marknad och handla med grannar', lvl.market >= 1],
+    ['Bygg Tingshuset till nivå 5 på huvudgården: då får du grunda en ny by', S.v.slots.allowed > 1],
+  ];
+  const open = steps.filter(([, done]) => !done);
+  if (!open.length) return null;
+  return h('section', { class: 'panel quests' },
+    h('div', { class: 'report-nav' },
+      h('h2', {}, `Första stegen (${steps.length - open.length}/${steps.length})`),
+      h('button', { class: 'link small', onclick: () => { localStorage.setItem('rr_quests_hidden', '1'); renderGame(); } }, 'Dölj')),
+    h('ul', {}, open.slice(0, 3).map(([text]) => h('li', {}, text))));
 }
 
 // --- Troops -------------------------------------------------------------------------------------
@@ -381,13 +436,13 @@ async function renameVillage() {
 function renderTroops() {
   const v = S.v;
   const rows = v.units.map((u) => {
-    const input = h('input', { type: 'number', min: 1, value: 1, class: 'num' });
+    const input = h('input', { type: 'number', min: 1, step: 1, value: 1, class: 'num', 'aria-label': `Antal ${u.name.toLowerCase()}` });
     const max = Math.floor(Math.min(...S.rules.resources.map(({ key }) => currentRes(key) / u.cost[key])));
     const locked = u.missing.length > 0;
     return h('tr', { class: locked ? 'locked' : '' },
       h('td', {}, h('strong', {}, UNIT_ICON[u.type], ' ', u.name), h('div', { class: 'muted small' }, u.desc)),
       h('td', { class: 'stats' }, `⚔️${u.atk} 🛡️${u.def} 🏃${u.speed} 🎒${u.carry} 🌾${u.upkeep}`),
-      h('td', { class: 'right' }, h('strong', {}, fmtNum(u.home))),
+      h('td', { class: 'right home' }, h('span', { class: 'cardlabel' }, 'Hemma: '), h('strong', {}, fmtNum(u.home))),
       h('td', {}, costRow(u.cost), h('div', { class: 'muted small' }, '⏳ ', fmtDur(u.time), ' per st')),
       h('td', {}, locked
         ? h('span', { class: 'muted small' }, 'Kräver ', u.missing.map((m) => `${m.name} ${m.level}`).join(', '))
@@ -396,7 +451,11 @@ function renderTroops() {
           h('button', { class: 'link small', onclick: () => (input.value = Math.max(1, max)) }, `max ${Math.max(0, max)}`),
           h('button', {
             class: 'primary',
-            onclick: () => act('POST', `/api/village/${S.vid}/train`, { type: u.type, count: Number(input.value) }, `${input.value} ${u.name.toLowerCase()} i träning.`),
+            onclick: () => {
+              const count = Math.floor(Number(input.value));
+              if (!(count >= 1)) return toast('Ange hur många som ska tränas.', true);
+              return act('POST', `/api/village/${S.vid}/train`, { type: u.type, count }, (out) => `${out?.count ?? count} ${u.name.toLowerCase()} i träning.`);
+            },
           }, 'Träna'))));
   });
 
@@ -445,12 +504,13 @@ function renderMap() {
   if (!m) return h('p', {}, 'Laddar karta…');
   const size = m.radius * 2 + 1;
   const move = (dx, dy) => async () => {
-    S.mapCenter = { x: m.cx + dx, y: m.cy + dy };
+    S.mapCenter = { x: clampMap(m.cx + dx), y: clampMap(m.cy + dy) };
     await loadMap();
     renderGame();
   };
-  const xIn = h('input', { type: 'number', value: m.cx, class: 'num' });
-  const yIn = h('input', { type: 'number', value: m.cy, class: 'num' });
+  const R = S.rules.mapRadius;
+  const xIn = h('input', { type: 'number', value: m.cx, min: -R, max: R, class: 'num', 'aria-label': 'x' });
+  const yIn = h('input', { type: 'number', value: m.cy, min: -R, max: R, class: 'num', 'aria-label': 'y' });
 
   const grid = h('div', { class: 'map' },
     m.tiles.map((t) => {
@@ -458,11 +518,17 @@ function renderMap() {
       let cls = `tile t-${t.terrain}`;
       if (v) cls += v.userId === S.me.id ? ' own' : v.camp ? ' camp' : S.me.alliance && v.allianceId === S.me.alliance.id ? ' ally' : ' player';
       if (S.selected && S.selected.x === t.x && S.selected.y === t.y) cls += ' sel';
-      const title = v ? `${v.name} (${t.x}|${t.y})${v.owner ? ` · ${v.owner}` : ''}` : `${S.rules.terrain[t.terrain]?.name ?? ''} (${t.x}|${t.y})`;
+      const title = v ? `${v.name} (${t.x}|${t.y})${v.owner ? ` · ${v.owner}` : ''}${v.capital ? ' · huvudgård' : ''}` : `${S.rules.terrain[t.terrain]?.name ?? ''} (${t.x}|${t.y})`;
+      const icon = !v ? '' : v.camp ? '⛺' : v.userId === S.me.id ? (v.capital ? '🏰' : '🏠') : v.capital ? '🏯' : '🛖';
       return h('button', {
-        class: cls, title, disabled: t.terrain === 'void',
-        onclick: () => { S.selected = t; renderGame(); },
-      }, v ? (v.camp ? '⛺' : v.userId === S.me.id ? '🏰' : '🛖') : '');
+        class: cls, title, 'aria-label': title, disabled: t.terrain === 'void',
+        onclick: () => {
+          S.selected = t;
+          renderGame();
+          // On narrow screens the tile panel sits below the map: bring it into view.
+          if (window.matchMedia('(max-width: 860px)').matches) document.querySelector('.tile-info')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        },
+      }, icon);
     }));
   // Set through the CSSOM: the content security policy blocks inline style attributes.
   grid.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
@@ -476,7 +542,7 @@ function renderMap() {
           class: 'goto',
           onsubmit: async (e) => {
             e.preventDefault();
-            S.mapCenter = { x: Number(xIn.value) || 0, y: Number(yIn.value) || 0 };
+            S.mapCenter = { x: clampMap(xIn.value), y: clampMap(yIn.value) };
             await loadMap();
             renderGame();
           },
@@ -484,7 +550,7 @@ function renderMap() {
         h('button', { class: 'link', onclick: async () => { S.mapCenter = { x: S.v.village.x, y: S.v.village.y }; await loadMap(); renderGame(); } }, 'Min by')),
       grid,
       h('p', { class: 'legend muted small' },
-        '🏰 din by · 🛖 andra hövdingar (grön ram: ditt fölag) · ⛺ rövarläger · ',
+        '🏰 din huvudgård · 🏠 din by · 🏯 andras huvudgård · 🛖 andras by (grön ram: ditt fölag) · ⛺ rövarläger · ',
         h('span', { class: 'sw t-meadow' }), ' äng ', h('span', { class: 'sw t-forest' }), ' skog ',
         h('span', { class: 'sw t-hills' }), ' kullar ', h('span', { class: 'sw t-mountain' }), ' fjäll ',
         h('span', { class: 'sw t-lake' }), ' sjö')),
@@ -513,11 +579,12 @@ function renderTileInfo() {
   }
   const own = v.userId === S.me.id;
   const info = v.camp
-    ? h('p', {}, `Rövarläger av styrka ${'★'.repeat(v.camp)}. Laglösa krigare som vaktar stulet gods. Deras trupper återhämtar sig med tiden.`)
-    : h('p', {}, own ? 'Din by.' : `Hövding: ${v.owner}${v.alliance ? ` [${v.alliance}]` : ''} (${S.rules.clans[v.clan]?.name ?? ''}) · Rykte ${v.renown}`);
+    ? [h('p', {}, `Rövarläger av styrka ${'★'.repeat(v.camp)}. Laglösa krigare som vaktar stulet gods. Deras trupper återhämtar sig med tiden.`),
+      S.rules.campUnits?.[v.camp] ? h('p', { class: 'muted small' }, 'Vaktas fullt utvilat av ungefär: ', unitList(S.rules.campUnits[v.camp]), '. Spana först för att se hur många som finns kvar.') : null]
+    : h('p', {}, own ? (v.capital ? 'Din huvudgård.' : 'Din by.') : `Hövding: ${v.owner}${v.alliance ? ` [${v.alliance}]` : ''} (${S.rules.clans[v.clan]?.name ?? ''}) · Rykte ${v.renown}${v.capital ? ' · Huvudgård (kan inte erövras)' : ''}`);
   if (own) {
     return [...head, info, v.id !== S.vid ? renderSendForm(t, true) : null, v.id !== S.vid ? renderTradeForm(t) : null,
-      v.id !== S.vid ? h('button', { class: 'link', onclick: () => { S.vid = v.id; S.tab = 'village'; refresh(); } }, 'Gå till byn') : null];
+      v.id !== S.vid ? h('button', { class: 'link', onclick: () => { S.vid = v.id; S.tab = 'village'; S.renaming = false; refresh(true); } }, 'Gå till byn') : null];
   }
   const ally = S.me.alliance && v.allianceId === S.me.alliance.id;
   return [...head, info,
@@ -555,7 +622,7 @@ function renderSendForm(t, friendly = false) {
     class: 'send',
     onsubmit: async (e) => {
       e.preventDefault();
-      const payload = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, Number(i.value) || 0]));
+      const payload = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, Math.floor(Number(i.value) || 0)]));
       const out = await act('POST', `/api/village/${S.vid}/send`, { x: t.x, y: t.y, kind: kind.value, units: payload });
       if (out) toast(`Trupperna är på väg. Framme ${fmtTime(out.arrivesAt)}.`);
     },
@@ -567,23 +634,36 @@ function renderTradeForm(t) {
   if (!m.total) return h('p', { class: 'muted small' }, 'Bygg en marknad för att skicka råvaror.');
   const inputs = {};
   const need = h('p', { class: 'muted small' });
+  const sendBtn = h('button', {}, 'Skicka köpmän');
   const update = () => {
-    const total = Object.values(inputs).reduce((s, i) => s + (Number(i.value) || 0), 0);
-    need.textContent = `${Math.ceil(total / m.carry)} av ${m.free} lediga köpmän behövs (${m.carry} var). Restid ${fmtDur(travelMs(S.rules.merchantSpeed * (S.rules.clans[S.me.clan].speed || 1), t))}.`;
+    const amounts = Object.entries(inputs).map(([k, i]) => [k, Math.floor(Number(i.value) || 0)]);
+    const total = amounts.reduce((s, [, n]) => s + Math.max(0, n), 0);
+    const merchants = Math.ceil(total / m.carry);
+    const short = amounts.find(([k, n]) => n > currentRes(k));
+    let problem = null;
+    if (amounts.some(([, n]) => n < 0)) problem = 'Mängderna kan inte vara negativa.';
+    else if (total === 0) problem = 'Ange vad som ska skickas.';
+    else if (short) problem = `Du har bara ${fmtNum(currentRes(short[0]))} ${S.rules.resources.find((r) => r.key === short[0]).name.toLowerCase()}.`;
+    else if (merchants > m.free) problem = `Det behövs ${merchants} köpmän, men bara ${m.free} är lediga (${m.carry} var).`;
+    need.textContent = problem
+      ?? `${merchants} av ${m.free} lediga köpmän behövs (${m.carry} var). Restid ${fmtDur(travelMs(S.rules.merchantSpeed * (S.rules.clans[S.me.clan].speed || 1), t))}.`;
+    need.classList.toggle('lackline', !!problem && total > 0);
+    sendBtn.disabled = !!problem;
   };
   const rows = S.rules.resources.map(({ key, name }) => {
-    inputs[key] = h('input', { type: 'number', min: 0, value: 0, class: 'num', oninput: update });
-    return h('label', { class: 'unit-pick' }, h('span', {}, RES_ICON[key], ' ', name), inputs[key]);
+    inputs[key] = h('input', { type: 'number', min: 0, step: 1, value: 0, class: 'num', oninput: update });
+    return h('label', { class: 'unit-pick' }, h('span', {}, RES_ICON[key], ' ', name), inputs[key],
+      h('button', { type: 'button', class: 'link small', onclick: () => { inputs[key].value = Math.min(Math.floor(currentRes(key)), m.free * m.carry); update(); } }, 'max'));
   });
   update();
   return h('form', {
     class: 'send',
     onsubmit: async (e) => {
       e.preventDefault();
-      const resources = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, Number(i.value) || 0]));
+      const resources = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, Math.floor(Number(i.value) || 0)]));
       await act('POST', `/api/village/${S.vid}/trade`, { x: t.x, y: t.y, resources }, 'Köpmännen är på väg.');
     },
-  }, h('h3', {}, 'Skicka råvaror'), rows, need, h('button', {}, 'Skicka köpmän'));
+  }, h('h3', {}, 'Skicka råvaror'), rows, need, sendBtn);
 }
 
 // --- Reports ------------------------------------------------------------------------------------
@@ -595,7 +675,7 @@ function renderReports() {
   return h('section', { class: 'panel' },
     h('h2', {}, 'Rapporter'),
     h('table', { class: 'list' }, h('tbody', {}, list.map((r) =>
-      h('tr', { class: r.read ? '' : 'unread', onclick: () => openReport(r.id) },
+      h('tr', { class: r.read ? 'clickable' : 'clickable unread', onclick: () => openReport(r.id) },
         h('td', {}, r.title),
         h('td', { class: 'right muted' }, fmtTime(r.created_at)))))));
 }
@@ -603,6 +683,8 @@ function renderReports() {
 async function openReport(id) {
   try {
     S.report = await api('GET', `/api/reports/${id}`);
+    // To know whether an invitation can still be answered.
+    if (S.report.kind === 'alliance' && S.report.body.alliance?.id) await loadAlliance().catch(() => {});
     renderGame();
     loadMe().then(() => renderGame());
   } catch (e) {
@@ -613,7 +695,7 @@ async function openReport(id) {
 function unitTable(rows) {
   const types = S.rules.unitOrder;
   return h('table', { class: 'list battle' },
-    h('thead', {}, h('tr', {}, h('th', {}, ''), types.map((t) => h('th', { title: S.rules.units[t].name }, UNIT_ICON[t])))),
+    h('thead', {}, h('tr', {}, h('th', {}, ''), types.map((t) => h('th', { title: S.rules.units[t].name }, UNIT_ICON[t], h('span', { class: 'uname' }, S.rules.units[t].name))))),
     h('tbody', {}, rows.map(([label, units]) =>
       h('tr', {}, h('td', {}, label), types.map((t) => h('td', {}, units ? fmtNum(units[t] || 0) : '?'))))));
 }
@@ -639,13 +721,16 @@ function renderReport(r) {
       b.attackerWins ? h('p', {}, 'Byte: ', resLine(b.loot)) : null,
       b.conquest ? h('p', { class: b.conquest.taken ? 'win' : '' },
         b.conquest.taken
-          ? `👑 Jarlen tog över byn. Lojaliteten är nu ${b.conquest.loyalty} %.`
+          ? `👑 Jarlen tog över byn${b.conquest.newName ? `, som nu heter ${b.conquest.newName}` : ''}. ${b.conquest.jarlStays ? 'En jarl stannar kvar och styr den. ' : ''}Lojaliteten är nu ${b.conquest.loyalty} %.`
           : b.conquest.reason ?? `👑 Lojaliteten sjönk från ${b.conquest.before} % till ${b.conquest.loyalty} %.`,
-        b.conquest.reason && b.conquest.before != null ? ` (${b.conquest.before} % → ${b.conquest.loyalty} %)` : '') : null);
+        b.conquest.reason && b.conquest.before != null ? ` (${b.conquest.before} % → ${b.conquest.loyalty} %)` : '') : null,
+      b.conquest?.lostAbroad ? h('p', {}, 'Byns trupper som var ute gick förlorade med den: ', unitList(b.conquest.lostAbroad)) : null,
+      b.conquest?.lostCargo ? h('p', {}, 'Råvaror på väg med byns köpmän gick förlorade: ', resLine(b.conquest.lostCargo)) : null);
   } else if (r.kind === 'scout') {
     parts.push(h('p', {}, `${placeName(b.attacker)} spanade på ${placeName(b.defender)}. Skickade ${b.sent.scout}, förlorade ${b.lost.scout}.`));
     if (b.intel) {
       parts.push(
+        h('p', {}, b.intel.capital ? '★ Huvudgård: kan inte erövras.' : b.intel.loyalty != null ? `Lojalitet ${b.intel.loyalty} %` : ''),
         h('h3', {}, 'Råvaror'), h('p', {}, resLine(b.intel.resources)),
         h('h3', {}, 'Trupper i byn'), unitTable([['Antal', b.intel.troops]]),
         h('h3', {}, 'Byggnader'),
@@ -654,18 +739,32 @@ function renderReport(r) {
   } else if (r.kind === 'reinforce') {
     parts.push(h('p', {}, `Från ${placeName(b.from)} till ${placeName(b.to)}.`), unitTable([['Trupper', b.units]]));
   } else if (r.kind === 'trade') {
-    parts.push(h('p', {}, `Från ${placeName(b.from)}: `, resLine(b.cargo)));
+    parts.push(h('p', {}, `Från ${placeName(b.from)} till ${placeName(b.to)}: `, resLine(b.cargo)));
+    if (b.wasted) parts.push(h('p', { class: 'loss' }, 'Förrådet var fullt. Detta gick förlorat: ', resLine(b.wasted)));
+  } else if (r.kind === 'overflow') {
+    parts.push(h('p', {}, `${b.what ?? 'Råvaror'} fick inte plats i förrådet i ${placeName(b.village)} och gick förlorade: `, resLine(b.wasted)),
+      h('p', { class: 'muted' }, 'Bygg ut förrådet (och jordkällaren för föda) så att mer får plats.'));
+  } else if (r.kind === 'turned') {
+    parts.push(h('p', {}, `${KIND_NAME[b.kind] ?? 'Förflyttningen'} mot ${placeName(b.to)} vände hem. ${b.reason}`),
+      b.units ? unitTable([['Trupper', b.units]]) : null);
+  } else if (r.kind === 'conquest') {
+    parts.push(h('p', {}, `${b.reason} Förstärkningen därifrån som stod i ${placeName(b.host)} har upplösts.`));
   } else if (r.kind === 'settle') {
     parts.push(h('p', {}, b.founded
       ? `Nybyggare från ${placeName(b.from)} har grundat ${placeName(b.to)}.`
       : `Nybyggarna från ${placeName(b.from)} kunde inte grunda en by på (${b.to.x}|${b.to.y}). ${b.reason} De är på väg hem.`));
   } else if (r.kind === 'alliance') {
-    parts.push(b.alliance
-      ? h('p', {}, `${b.by} bjuder in dig till fölaget ${b.alliance.name} [${b.alliance.tag}]. `,
-        h('button', { class: 'link', onclick: () => switchTab('alliance') }, 'Svara under Fölag'))
-      : h('p', {}, `${b.by} har tagit bort dig ur fölaget.`));
+    if (b.kicked || (!b.alliance && b.by)) parts.push(h('p', {}, `${b.by} har uteslutit dig ur fölaget.`));
+    else if (b.info) parts.push(h('p', {}, `${b.left} lämnade ${b.alliance.name} [${b.alliance.tag}]. ${b.leader === S.me.name ? 'Du' : b.leader} leder nu fölaget.`));
+    else if (b.alliance) {
+      const pending = S.alliance?.invites?.some((i) => i.id === b.alliance.id);
+      const member = S.me.alliance?.id === b.alliance.id;
+      parts.push(h('p', {}, `${b.by} bjuder in dig till fölaget ${b.alliance.name} [${b.alliance.tag}]. `,
+        pending ? h('button', { class: 'link', onclick: () => switchTab('alliance') }, 'Svara under Fölag')
+          : h('span', { class: 'muted' }, member ? 'Du är med i fölaget.' : 'Inbjudan gäller inte längre.')));
+    }
   } else if (r.kind === 'starvation') {
-    parts.push(h('p', {}, 'Födan tog slut och trupper lämnade byn:'), unitTable([['Förlorade', b.lost]]),
+    parts.push(h('p', {}, 'Födan tog slut och trupper lämnade byn (även trupper på väg räknas):'), unitTable([['Förlorade', b.lost]]),
       h('p', { class: 'muted' }, 'Bygg ut gården eller minska antalet trupper.'));
   }
   return h('section', { class: 'panel report' }, parts);
@@ -677,7 +776,7 @@ function renderSettleForm(t) {
   const slots = S.v.slots;
   const parts = [h('h3', {}, 'Grunda en ny by')];
   if (slots.free < 1) {
-    parts.push(h('p', { class: 'muted small' }, `Du har ${slots.used} av ${slots.allowed} möjliga byar${slots.pending ? ` och ${slots.pending} på väg` : ''}. Var femte nivå på Tingshuset ger plats för en till.`));
+    parts.push(h('p', { class: 'muted small' }, `Du har ${slots.used} av ${slots.allowed} möjliga byar${slots.pending ? ` och ${slots.pending} på väg` : ''}. Var femte nivå på Tingshuset i huvudgården ger plats för en till.`));
   } else if (have < n) {
     parts.push(h('p', { class: 'muted small' }, `Det behövs ${n} nybyggare (du har ${have} hemma). De tränas i Tingshuset.`));
   } else {
@@ -751,7 +850,7 @@ function renderMessages() {
       h('button', { class: 'primary', onclick: () => compose() }, 'Skriv nytt')),
     list.length
       ? h('table', { class: 'list' }, h('tbody', {}, list.map((m) =>
-        h('tr', { class: m.read ? '' : 'unread', onclick: () => openMessage(m.id) },
+        h('tr', { class: m.read ? 'clickable' : 'clickable unread', onclick: () => openMessage(m.id) },
           h('td', {}, m.subject),
           h('td', { class: 'muted' }, S.box === 'in' ? 'från ' : 'till ', m.other ?? 'borttagen'),
           h('td', { class: 'right muted' }, fmtTime(m.created_at))))))
@@ -866,7 +965,8 @@ function renderRanking() {
         h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, 'Fölag'), h('th', { class: 'right' }, 'Medlemmar'), h('th', { class: 'right' }, 'Rykte'))),
         h('tbody', {}, list.map((a) =>
           h('tr', { class: S.me.alliance?.id === a.id ? 'me' : '' },
-            h('td', {}, a.rank), h('td', {}, `${a.name} [${a.tag}]`), h('td', { class: 'right' }, a.members), h('td', { class: 'right' }, a.renown))))));
+            h('td', {}, a.rank), h('td', {}, `${a.name} [${a.tag}]`), h('td', { class: 'right' }, a.members), h('td', { class: 'right' }, a.renown))))),
+      list.length ? null : h('p', { class: 'muted' }, 'Inga fölag än. Grunda det första under fliken Fölag.'));
   }
   return h('section', { class: 'panel' },
     h('h2', {}, 'Topplista'), switcher,
@@ -892,7 +992,7 @@ function tick() {
     el.textContent = fmtDur(left);
     if (left <= 0) due = true;
   }
-  if ((due && Date.now() - S.fetchedAt > 1500) || Date.now() - S.fetchedAt > 20_000) refresh();
+  if ((due && !S.dirty && Date.now() - S.fetchedAt > 1500) || Date.now() - S.fetchedAt > 20_000) refresh();
 }
 
 function render() {
@@ -903,10 +1003,12 @@ function render() {
 async function start() {
   S.rules = S.rules || (await api('GET', '/api/rules'));
   await loadMe();
-  if (S.me) await refresh();
+  if (S.me) await refresh(true);
   render();
 }
 
+// Typing in a form marks the page dirty, so the background refresh does not wipe it.
+document.addEventListener('input', (e) => { if (e.target.closest('.content')) S.dirty = true; });
 setInterval(tick, 1000);
 start().catch((e) => {
   document.getElementById('app').replaceChildren(h('p', { class: 'loading' }, `Kunde inte starta: ${e.message}`));

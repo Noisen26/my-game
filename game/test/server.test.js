@@ -26,10 +26,10 @@ async function call(method, path, body, cookie) {
   return { status: res.status, data: await res.json().catch(() => null), cookie: res.headers.get('set-cookie')?.split(';')[0] };
 }
 
-test('passwords hash and verify', () => {
-  const h = hashPassword('hemligt123');
-  assert.equal(checkPassword('hemligt123', h), true);
-  assert.equal(checkPassword('fel', h), false);
+test('passwords hash and verify', async () => {
+  const h = await hashPassword('hemligt123');
+  assert.equal(await checkPassword('hemligt123', h), true);
+  assert.equal(await checkPassword('fel', h), false);
 });
 
 test('register, play and log out through the API', async () => {
@@ -67,7 +67,9 @@ test('register, play and log out through the API', async () => {
   const peek = await call('GET', `/api/village/${otherMe.data.user.villages[0].id}`, null, cookie);
   assert.equal(peek.status, 404);
 
-  await call('POST', '/api/logout', {}, cookie);
+  // Logout sends no body at all.
+  const out = await fetch(base + '/api/logout', { method: 'POST', headers: { Cookie: cookie } });
+  assert.equal(out.status, 200);
   assert.equal((await call('GET', `/api/village/${vid}`, null, cookie)).status, 401);
 
   const login = await call('POST', '/api/login', { name: 'Sven Tveskägg', password: 'langtlosen' });
@@ -83,4 +85,36 @@ test('API rejects non-JSON posts and static paths cannot escape public/', async 
   const index = await fetch(base + '/');
   assert.equal(index.status, 200);
   assert.match(await index.text(), /Runriket/);
+});
+
+test('hostile input gets clean errors, never a 500', async () => {
+  const reg = await call('POST', '/api/register', { name: 'Ragnhild', password: 'langtlosen', clan: 'svear' });
+  const cookie = reg.cookie;
+  // Login tolerates stray whitespace and case, like registration.
+  assert.equal((await call('POST', '/api/login', { name: '  ragnhild ', password: 'langtlosen' })).status, 200);
+  // Look-alike letters from other scripts are refused.
+  assert.equal((await call('POST', '/api/register', { name: 'Rаgnhild', password: 'langtlosen', clan: 'svear' })).status, 400);
+  // Non-object bodies.
+  for (const body of ['null', '[]', '"x"', '5']) {
+    const res = await fetch(base + '/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body });
+    assert.equal(res.status, 400, body);
+  }
+  // Prototype keys as unit or building names.
+  const me = await call('GET', '/api/me', null, cookie);
+  const vid = me.data.user.villages[0].id;
+  assert.equal((await call('POST', `/api/village/${vid}/build`, { type: '__proto__' }, cookie)).status, 400);
+  assert.equal((await call('POST', `/api/village/${vid}/train`, { type: 'constructor', count: 1 }, cookie)).status, 400);
+  // Broken percent-encoding in a path or a cookie, and null bytes.
+  assert.equal((await fetch(base + '/%E0%A4%A')).status, 400);
+  assert.equal((await fetch(base + '/index.html%00.js')).status, 400);
+  assert.equal((await call('GET', '/api/me', null, 'rr_session=%E0%A4%A')).status, 200);
+  // Oversized bodies get a 413 answer rather than a dropped connection.
+  const big = await fetch(base + '/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ body: 'x'.repeat(40_000) }) });
+  assert.equal(big.status, 413);
+  // Huge map requests are clamped.
+  const map = await call('GET', '/api/map?x=0&y=0&r=100000', null, cookie);
+  assert.equal(map.status, 200);
+  assert.ok(map.data.tiles.length <= 15 * 15 * 4 + 200);
+  // Camp strength is published for the client.
+  assert.ok((await call('GET', '/api/rules')).data.campUnits[1].spear > 0);
 });

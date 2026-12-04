@@ -8,6 +8,7 @@ export function openDb(file) {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -150,6 +151,13 @@ export function openDb(file) {
   addColumn('movements', 'to_y', 'INTEGER');
   addColumn('users', 'alliance_id', 'INTEGER REFERENCES alliances(id) ON DELETE SET NULL');
   addColumn('users', 'alliance_role', "TEXT NOT NULL DEFAULT ''");
+  // Who owned the target when the movement set out (0 = camp). Checked again on arrival.
+  addColumn('movements', 'target_owner', 'INTEGER');
+  // Fractional troop regrowth of camps, carried over between settles.
+  addColumn('villages', 'camp_regen', "TEXT NOT NULL DEFAULT '{}'");
+  db.exec(`CREATE INDEX IF NOT EXISTS movements_home ON movements(home_id, kind);
+           CREATE INDEX IF NOT EXISTS alliance_invites_user ON alliance_invites(user_id);
+           CREATE INDEX IF NOT EXISTS users_alliance ON users(alliance_id);`);
   // Every player's first village is their capital, which cannot be conquered.
   db.exec(`UPDATE villages SET is_capital = 1 WHERE user_id IS NOT NULL AND id IN (SELECT MIN(id) FROM villages WHERE user_id IS NOT NULL GROUP BY user_id)
            AND NOT EXISTS (SELECT 1 FROM villages c WHERE c.user_id = villages.user_id AND c.is_capital = 1)`);

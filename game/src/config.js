@@ -18,6 +18,8 @@ export const config = {
   // The map runs from -radius to +radius on both axes.
   mapRadius: num('MAP_RADIUS', 40),
   cookieSecure: process.env.COOKIE_SECURE === '1',
+  // Set TRUST_PROXY=1 behind a reverse proxy so rate limits use the X-Forwarded-For address.
+  trustProxy: process.env.TRUST_PROXY === '1',
   // Hours of protection for new players, before game speed is applied.
   protectionHours: num('PROTECTION_HOURS', 72),
 };

@@ -86,7 +86,7 @@ test('jarls lower loyalty and conquer a village; capitals cannot be taken', () =
   game.sendTroops(a.userId, a.villageId, { x: second.x, y: second.y, kind: 'attack', units: { axe: 100, jarl: 3 } });
   game.sendTroops(a.userId, a.villageId, { x: second.x, y: second.y, kind: 'attack', units: { axe: 100, jarl: 1 } });
   advance(HOUR * 40);
-  const [last, first] = game.reports(a.userId);
+  const [last, first] = game.reports(a.userId).filter((r) => r.kind === 'battle');
   assert.equal(game.readReport(a.userId, first.id).body.conquest.loyalty, 25);
   body = game.readReport(a.userId, last.id).body;
   assert.equal(body.conquest.taken, true);
