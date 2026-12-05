@@ -604,12 +604,75 @@ function mapVillage(v) {
     v.capital ? svgEl('circle', { class: 'crown', cx: 58, cy: -100, r: 12 }) : null);
 }
 
+// Season by the player's calendar: winter Dec-Feb, autumn Sep-Nov, summer otherwise.
+function seasonNow() {
+  const m = new Date().getMonth();
+  return m === 11 || m <= 1 ? 'winter' : m >= 8 ? 'autumn' : 'summer';
+}
+const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Small seeded random, so a village's people walk the same routes after every redraw.
+function seeded(seed) {
+  let x = seed >>> 0 || 1;
+  return () => ((x = Math.imul(x ^ (x >>> 15), 2246822507) ^ Math.imul(x ^ (x >>> 13), 3266489909)) >>> 0) / 4294967296;
+}
+
+// Roads in scene coordinates (see tools/make-buildings.py): from the hall to the gate and the corners.
+const ROADS = ['M500 360 L500 585', 'M500 360 Q330 330 120 345', 'M500 360 Q680 330 900 345', 'M500 360 L500 215'];
+const TUNICS = ['#a83d2a', '#3f6fa8', '#6c9a45', '#d9a441', '#7d5a8a', '#e9dcc0'];
+
+function villager(rnd, winter) {
+  const tunic = winter ? ['#7d2b1d', '#44515f', '#6e4219', '#456b2a'][Math.floor(rnd() * 4)] : TUNICS[Math.floor(rnd() * TUNICS.length)];
+  const path = ROADS[Math.floor(rnd() * ROADS.length)];
+  const dur = 18 + rnd() * 22;
+  const back = rnd() < .5;
+  return svgEl('g', { class: 'walker' }, svgEl('g', { transform: 'scale(1.35)' },
+    svgEl('ellipse', { cx: 0, cy: 0, rx: 4, ry: 1.6, class: 'shade' }),
+    svgEl('path', { d: 'M-3 0 L-2.5 -9 Q0 -11 2.5 -9 L3 0 Z', fill: tunic, stroke: '#24180e', 'stroke-width': .8 }),
+    svgEl('circle', { cx: 0, cy: -12.5, r: 2.6, fill: '#e8c39e', stroke: '#24180e', 'stroke-width': .8 }),
+    winter ? svgEl('path', { d: 'M-2.8 -13.5 Q0 -17 2.8 -13.5 Z', fill: '#6e4219' }) : null),
+    svgEl('animateMotion', { path, dur: `${dur.toFixed(1)}s`, begin: `-${(rnd() * dur).toFixed(1)}s`, repeatCount: 'indefinite', keyPoints: back ? '0;1;1;0;0' : '1;0;0;1;1', keyTimes: '0;.45;.5;.95;1', calcMode: 'linear' }));
+}
+
+function bird(rnd) {
+  const y = 30 + rnd() * 70, dur = 30 + rnd() * 25;
+  return svgEl('path', { class: 'bird', d: 'M-6 0 Q-3 -4 0 0 Q3 -4 6 0' },
+    svgEl('animateMotion', { path: `M-40 ${y.toFixed(0)} q260 ${(-30 + rnd() * 60).toFixed(0)} 520 0 t560 0`, dur: `${dur.toFixed(0)}s`, begin: `-${(rnd() * dur).toFixed(0)}s`, repeatCount: 'indefinite' }));
+}
+
+function torch(x, y) {
+  return svgEl('g', { class: 'torch' },
+    svgEl('circle', { cx: x, cy: y - 14, r: 22, fill: 'url(#glow)' }),
+    svgEl('path', { d: `M${x} ${y} V${y - 12}`, stroke: '#3a2614', 'stroke-width': 2.4 }),
+    svgEl('path', { d: `M${x} ${y - 21} q4 5 0 9 q-4 -4 0 -9 Z`, fill: '#ffb347' },
+      svgEl('animate', { attributeName: 'opacity', values: '1;.6;.95;.7;1', dur: '1.3s', repeatCount: 'indefinite' })));
+}
+
+function snowfall(rnd) {
+  return svgEl('g', { class: 'snow' }, Array.from({ length: 70 }, () => {
+    const x = rnd() * 1000, dur = 7 + rnd() * 8, r = .8 + rnd() * 1.8;
+    return svgEl('circle', { cx: x.toFixed(0), cy: -10, r: r.toFixed(1) },
+      svgEl('animate', { attributeName: 'cy', from: -10, to: 650, dur: `${dur.toFixed(1)}s`, begin: `-${(rnd() * dur).toFixed(1)}s`, repeatCount: 'indefinite' }),
+      svgEl('animate', { attributeName: 'cx', values: `${x.toFixed(0)};${(x + 12).toFixed(0)};${(x - 6).toFixed(0)};${x.toFixed(0)}`, dur: `${(dur * .8).toFixed(1)}s`, repeatCount: 'indefinite' }));
+  }));
+}
+
+// The scene is kept between redraws while nothing in it changes, so people keep walking.
+let sceneCache = { key: null, node: null };
+
 function renderVillageScene() {
   const v = S.v;
   const busy = new Set(v.buildQueue.map((j) => j.type));
   const coast = !!v.village.coastal;
   const hour = new Date().getHours();
   const light = hour >= 22 || hour < 5 ? 'night' : hour >= 19 || hour < 7 ? 'dusk' : 'day';
+  const season = seasonNow();
+  const winter = season === 'winter';
+  const people = Math.max(2, Math.min(12, Math.round(v.village.renown / 12)));
+  const key = JSON.stringify([v.village.id, v.buildings.map((b) => b.level), [...busy], coast, light, season, people]);
+  if (sceneCache.key === key && sceneCache.node) return sceneCache.node;
+  const sheet = `/gfx/buildings${winter ? '-winter' : ''}.svg`;
+  const rnd = seeded(v.village.id * 7919);
   const layers = { back: [], inner: [], front: [] };
   for (const b of v.buildings) {
     const spot = SCENE_SPOTS[b.type];
@@ -618,7 +681,7 @@ function renderVillageScene() {
     const stage = stageOf(Math.max(1, b.level));
     const label = `${b.name}${b.level ? `, nivå ${b.level}` : ''}${busy.has(b.type) ? ' (byggs)' : ''}`;
     const g = svgEl('g', { class: `spot${b.level === 0 ? ' planned' : ''}` },
-      svgEl('use', { href: `/gfx/buildings.svg#bld-${b.type}-${stage}`, x: x - 130, y: y - 200, width: 260, height: 270 }),
+      svgEl('use', { href: `${sheet}#bld-${b.type}-${stage}`, x: x - 130, y: y - 200, width: 260, height: 270, filter: 'url(#bshadow)' }),
       b.level ? badge(x, y - height - 18, b.level) : null,
       busy.has(b.type) ? svgEl('use', { href: '/icons.svg#b-smithy', x: x + 16, y: y - height - 34, width: 24, height: 24, class: 'hammer' }) : null,
       b.level && SMOKE[b.type] ? svgEl('g', { class: 'smoke' }, [0, 1, 2].map((q) => {
@@ -631,17 +694,29 @@ function renderVillageScene() {
   const wallStage = wall?.level ? stageOf(wall.level) : 0;
   const wallLabel = `Palissad, nivå ${wall?.level ?? 0}`;
   const sorted = (list) => list.sort((a, b) => a[0] - b[0]).map(([, g]) => g);
-  return h('section', { class: `scene ${light}` },
+  const lit = light !== 'day';
+  const node = h('section', { class: `scene ${light} ${season}` },
     svgEl('svg', { viewBox: '0 0 1000 640', class: 'scene-svg', role: 'group', 'aria-label': `Bild av ${v.village.name}` },
-      svgEl('image', { href: `/gfx/village-iso-${coast ? 'coast' : 'inland'}.svg`, x: 0, y: 0, width: 1000, height: 640 }),
+      svgEl('defs', {},
+        svgEl('filter', { id: 'bshadow', x: '-30%', y: '-30%', width: '160%', height: '160%' },
+          svgEl('feDropShadow', { dx: -5, dy: 3, stdDeviation: 2.5, 'flood-color': '#1a1208', 'flood-opacity': .38 })),
+        svgEl('radialGradient', { id: 'glow' },
+          svgEl('stop', { offset: 0, 'stop-color': '#ffcf7a', 'stop-opacity': .75 }), svgEl('stop', { offset: 1, 'stop-color': '#ff9a3a', 'stop-opacity': 0 }))),
+      svgEl('image', { href: `/gfx/village-iso-${coast ? 'coast' : 'inland'}-${season}.svg`, x: 0, y: 0, width: 1000, height: 640 }),
+      calmMotion() ? null : svgEl('g', { class: 'birds' }, winter ? [] : Array.from({ length: 3 }, () => bird(rnd))),
       sorted(layers.back),
-      wallStage ? svgEl('use', { href: `/gfx/buildings.svg#wall-back-${wallStage}`, x: 0, y: 0, width: 1000, height: 640, class: 'wall' }) : null,
+      wallStage ? svgEl('use', { href: `${sheet}#wall-back-${wallStage}`, x: 0, y: 0, width: 1000, height: 640, class: 'wall' }) : null,
+      calmMotion() ? null : svgEl('g', { class: 'people' }, Array.from({ length: people }, () => villager(rnd, winter))),
       sorted(layers.inner),
       wallStage ? sceneButton(svgEl('g', { class: 'spot wall' },
-        svgEl('use', { href: `/gfx/buildings.svg#wall-front-${wallStage}`, x: 0, y: 0, width: 1000, height: 640 }),
+        svgEl('use', { href: `${sheet}#wall-front-${wallStage}`, x: 0, y: 0, width: 1000, height: 640 }),
         badge(500, 510 - [0, 58, 64, 84][wallStage], wall.level)), 'wall', wallLabel) : null,
       sorted(layers.front),
-      svgEl('rect', { class: 'tint', x: 0, y: 0, width: 1000, height: 640 })));
+      svgEl('rect', { class: 'tint', x: 0, y: 0, width: 1000, height: 640 }),
+      lit ? svgEl('g', { class: 'lights' }, torch(466, 512), torch(534, 512), torch(462, 392), wallStage ? null : torch(500, 250)) : null,
+      winter && !calmMotion() ? snowfall(rnd) : null));
+  sceneCache = { key, node };
+  return node;
 }
 
 function renderRename() {

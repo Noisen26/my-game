@@ -6,6 +6,8 @@ import os, sys, math, random
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'public/gfx'
 U = 14            # pixels per world unit
 INK = '#24180e'
+SEASON = 'summer'   # 'summer', 'autumn' or 'winter'; set by the loop at the end
+SNOW, SNOW_D = '#f3f7fb', '#cfdbe6'
 SW = 'stroke="#24180e" stroke-width="1.2" stroke-linejoin="round"'
 
 def P(i, j, k=0.0):
@@ -46,6 +48,10 @@ def gable_i(i0, j0, i1, j1, k, rh, color, o=0.35):
     for q in range(1, 6):   # thatch strokes on the front slope
         t = q / 6
         s += line((i0 - o, jm + (j1 + o - jm) * t, k + rh * (1 - t)), (i1 + o, jm + (j1 + o - jm) * t, k + rh * (1 - t)), shade(color, .8), .7)
+    if SEASON == 'winter':
+        f = .62
+        s += poly([(i0 - o, j0 - o + (jm - j0 + o) * (1 - f), k + rh * (1 - f)), (i1 + o, j0 - o + (jm - j0 + o) * (1 - f), k + rh * (1 - f)), (i1 + o, jm, k + rh), (i0 - o, jm, k + rh)], SNOW_D)
+        s += poly([(i0 - o, jm, k + rh), (i1 + o, jm, k + rh), (i1 + o, jm + (j1 + o - jm) * f, k + rh * (1 - f)), (i0 - o, jm + (j1 + o - jm) * f, k + rh * (1 - f))], SNOW)
     return s
 
 def gable_j(i0, j0, i1, j1, k, rh, color, o=0.35):
@@ -57,6 +63,10 @@ def gable_j(i0, j0, i1, j1, k, rh, color, o=0.35):
     for q in range(1, 6):
         t = q / 6
         s += line((im + (i1 + o - im) * t, j0 - o, k + rh * (1 - t)), (im + (i1 + o - im) * t, j1 + o, k + rh * (1 - t)), shade(color, .65), .7)
+    if SEASON == 'winter':
+        f = .62
+        s += poly([(im - (im - i0 + o) * f, j0 - o, k + rh * (1 - f)), (im, j0 - o, k + rh), (im, j1 + o, k + rh), (im - (im - i0 + o) * f, j1 + o, k + rh * (1 - f))], SNOW)
+        s += poly([(im, j0 - o, k + rh), (im + (i1 + o - im) * f, j0 - o, k + rh * (1 - f)), (im + (i1 + o - im) * f, j1 + o, k + rh * (1 - f)), (im, j1 + o, k + rh)], SNOW_D)
     return s
 
 def door_j(ia, ib, j, h, color='#2e1c0e'):
@@ -73,7 +83,9 @@ def mound(i, j, r, h, color):
     x, y = P(i, j)
     w, hh = r * U * 1.4, h * U
     return (f'<path d="M{x - w:.1f} {y:.1f} Q{x - w * .55:.1f} {y - hh * 1.25:.1f} {x:.1f} {y - hh:.1f} Q{x + w * .55:.1f} {y - hh * 1.25:.1f} {x + w:.1f} {y:.1f} '
-            f'Q{x:.1f} {y + w * .32:.1f} {x - w:.1f} {y:.1f} Z" fill="{color}" {SW}/>')
+            f'Q{x:.1f} {y + w * .32:.1f} {x - w:.1f} {y:.1f} Z" fill="{color}" {SW}/>'
+            + (f'<path d="M{x - w * .72:.1f} {y - hh * .55:.1f} Q{x - w * .45:.1f} {y - hh * 1.2:.1f} {x:.1f} {y - hh:.1f} Q{x + w * .45:.1f} {y - hh * 1.2:.1f} {x + w * .72:.1f} {y - hh * .55:.1f} '
+               f'Q{x + w * .3:.1f} {y - hh * .72:.1f} {x:.1f} {y - hh * .6:.1f} Q{x - w * .3:.1f} {y - hh * .72:.1f} {x - w * .72:.1f} {y - hh * .55:.1f} Z" fill="{SNOW}"/>' if SEASON == 'winter' else ''))
 
 def stone(i, j, h, w=.35, color='#9aa0a6'):
     x, y = P(i, j)
@@ -88,7 +100,17 @@ def tree(i, j, s=1.0):
     x, y = P(i, j)
     return (f'<rect x="{x - 1.5 * s:.1f}" y="{y - 6 * s:.1f}" width="{3 * s:.1f}" height="{6 * s:.1f}" fill="#4a2f17"/>'
             f'<path d="M{x:.1f} {y - 34 * s:.1f} L{x + 12 * s:.1f} {y - 6 * s:.1f} H{x - 12 * s:.1f} Z" fill="#2f5a2c" {SW}/>'
-            f'<path d="M{x:.1f} {y - 34 * s:.1f} L{x + 12 * s:.1f} {y - 6 * s:.1f} H{x:.1f} Z" fill="#244a24"/>')
+            f'<path d="M{x:.1f} {y - 34 * s:.1f} L{x + 12 * s:.1f} {y - 6 * s:.1f} H{x:.1f} Z" fill="#244a24"/>'
+            + (f'<path d="M{x:.1f} {y - 34 * s:.1f} L{x + 5 * s:.1f} {y - 22 * s:.1f} L{x + 1 * s:.1f} {y - 23 * s:.1f} L{x - 2 * s:.1f} {y - 21 * s:.1f} L{x - 5 * s:.1f} {y - 22 * s:.1f} Z'
+               f' M{x - 9 * s:.1f} {y - 12 * s:.1f} L{x - 4 * s:.1f} {y - 14 * s:.1f} L{x:.1f} {y - 12 * s:.1f} L{x + 5 * s:.1f} {y - 14 * s:.1f} L{x + 9 * s:.1f} {y - 12 * s:.1f} L{x + 10 * s:.1f} {y - 10 * s:.1f} H{x - 10 * s:.1f} Z" fill="{SNOW}"/>' if SEASON == 'winter' else ''))
+
+def leafy(x, y, s, color):
+    """A round deciduous tree (birch or rowan) for spring to autumn; bare twigs in winter."""
+    if SEASON == 'winter':
+        return f'<path d="M{x:.1f} {y:.1f} V{y - 26 * s:.1f} M{x:.1f} {y - 12 * s:.1f} l-7 -8 M{x:.1f} {y - 16 * s:.1f} l6 -9 M{x:.1f} {y - 22 * s:.1f} l-4 -6" stroke="#5a4a3a" stroke-width="{1.6 * s:.1f}" fill="none" stroke-linecap="round"/>'
+    return (f'<rect x="{x - 1.5 * s:.1f}" y="{y - 10 * s:.1f}" width="{3 * s:.1f}" height="{10 * s:.1f}" fill="#e8e2d6" stroke="{INK}" stroke-width=".8"/>'
+            f'<ellipse cx="{x:.1f}" cy="{y - 20 * s:.1f}" rx="{10 * s:.1f}" ry="{12 * s:.1f}" fill="{color}" {SW}/>'
+            f'<ellipse cx="{x + 3 * s:.1f}" cy="{y - 17 * s:.1f}" rx="{6 * s:.1f}" ry="{8 * s:.1f}" fill="{shade(color, .82)}"/>')
 
 def shield(i, j, k, color):
     x, y = P(i, j, k)
@@ -168,7 +190,7 @@ def smithy(s):
 
 def thing(s):
     n, r = [5, 7, 9][s - 1], [1.7, 2.2, 2.6][s - 1]
-    o = ellipse(0, 0, r + .9, .5, 0, '#7f9c50', SW)
+    o = ellipse(0, 0, r + .9, .5, 0, '#e6edf2' if SEASON == 'winter' else '#7f9c50', SW)
     pts = sorted(((r * math.cos(2 * math.pi * q / n), r * math.sin(2 * math.pi * q / n)) for q in range(n)), key=lambda p: p[0] + p[1])
     for pi, pj in pts:
         o += stone(pi, pj, 1.4 + .3 * ((pi * 7 + pj * 3) % 1), .32)
@@ -298,6 +320,7 @@ def farm(s):
     o = ''
     fields = [(-2.6, -1.2, -.2, 1.2, '#d9b24a'), (.2, -1.2, 2.6, 1.2, '#8bb04f')][:1 + (s >= 2)] + ([(-2.6, 1.6, 2.6, 3.0, '#c9a03c')] if s == 3 else [])
     if s == 1: fields = [(-2.0, -1.0, 1.0, 1.4, '#d9b24a')]
+    if SEASON == 'winter': fields = [(f[0], f[1], f[2], f[3], '#e4ebf0') for f in fields]
     for i0, j0, i1, j1, c in fields:
         o += poly([(i0, j0, 0), (i1, j0, 0), (i1, j1, 0), (i0, j1, 0)], c)
         n = int((j1 - j0) * 2.5)
@@ -329,10 +352,15 @@ def harbor(s):
     o += ship(1.2, 1.9, 1.0)
     return o
 
-for name, fn in [('hall', hall), ('storehouse', storehouse), ('smithy', smithy), ('thing', thing), ('yard', yard), ('stable', stable),
+def build_all():
+  B.clear()
+  for name, fn in [('hall', hall), ('storehouse', storehouse), ('smithy', smithy), ('thing', thing), ('yard', yard), ('stable', stable),
                  ('market', market), ('cellar', cellar), ('lumber', lumber), ('quarry', quarry), ('mine', mine), ('farm', farm), ('harbor', harbor)]:
     for s in (1, 2, 3):
         B[f'bld-{name}-{s}'] = fn(s)
+  for s in (1, 2, 3):
+    B[f'wall-back-{s}'] = wall(s, False)
+    B[f'wall-front-{s}'] = wall(s, True)
 
 # --- Village ground and palisade (scene coordinates, 1000 x 640) ----------------------------
 # The village sits on a raised square seen corner-on. Inner ring = palisade.
@@ -398,11 +426,15 @@ def wall(s, front):
             o += f'<path d="M{cx - 16} {cy} V{cy - 54} H{cx + 16} V{cy} Z" fill="{STONE}" stroke="{INK}" stroke-width="1.2"/><path d="M{cx - 19} {cy - 54} L{cx} {cy - 74} L{cx + 19} {cy - 54} Z" fill="{SHINGLE}" stroke="{INK}" stroke-width="1.2"/>'
     return o
 
-for s in (1, 2, 3):
-    B[f'wall-back-{s}'] = wall(s, False)
-    B[f'wall-front-{s}'] = wall(s, True)
-
 # --- Backdrops: sky, mountains, forest and the raised village ground ----------------------
+# Season palettes: placeholders in the gradients above are replaced by these.
+PALETTES = {
+    'summer': {'#86a352': '#86a352', '#6a8c3e': '#6a8c3e', '#a89a62': '#a89a62', '#8fa058': '#8fa058', 'BR': '.2', 'BG': '.32', 'BB': '.1'},
+    'autumn': {'#86a352': '#a29a4c', '#6a8c3e': '#857a38', '#a89a62': '#a8905e', '#8fa058': '#9a8e4e', 'BR': '.45', 'BG': '.25', 'BB': '.05'},
+    'winter': {'#86a352': '#eef3f7', '#6a8c3e': '#d3dee8', '#a89a62': '#d9d6cf', '#8fa058': '#e2e8ee', 'BR': '.55', 'BG': '.65', 'BB': '.8',
+               '#4b6386': '#5d6f8a', '#d9c49a': '#d6dbe2', '#4a7ea3': '#3f6683', '#22486a': '#1c3a54'},
+}
+
 def backdrop(coast):
     rnd = random.Random(5)
     t, r, b, l = GROUND['top'], GROUND['right'], GROUND['bottom'], GROUND['left']
@@ -410,14 +442,20 @@ def backdrop(coast):
 <linearGradient id="grass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#86a352"/><stop offset="1" stop-color="#6a8c3e"/></linearGradient>
 <linearGradient id="earth" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a5a36"/><stop offset="1" stop-color="#4a3420"/></linearGradient>
 <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a7ea3"/><stop offset="1" stop-color="#22486a"/></linearGradient>
-<radialGradient id="yardg" cx=".5" cy=".5" r=".6"><stop offset="0" stop-color="#a89a62"/><stop offset="1" stop-color="#8fa058"/></radialGradient>'''
+<radialGradient id="yardg" cx=".5" cy=".5" r=".6"><stop offset="0" stop-color="#a89a62"/><stop offset="1" stop-color="#8fa058"/></radialGradient>
+<filter id="grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .9 -.32"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+<filter id="blotch" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".012" numOctaves="3" seed="8"/><feColorMatrix values="0 0 0 0 BR  0 0 0 0 BG  0 0 0 0 BB  0 0 0 1.4 -.55"/><feComposite in2="SourceAlpha" operator="in"/></filter>
+<filter id="light" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".02" numOctaves="2" seed="21"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 .97  0 0 0 0 .85  0 0 0 1.2 -.6"/><feComposite in2="SourceAlpha" operator="in"/></filter>'''
+    pal = PALETTES[SEASON]
+    for key, val in pal.items(): d = d.replace(key, val)
     o = '<rect width="1000" height="640" fill="url(#sky)"/>'
     for cx, cy, sc in [(160, 40, 1), (620, 28, .8), (820, 70, .6)]:
         o += f'<g fill="#eef0f2" opacity=".8"><ellipse cx="{cx}" cy="{cy}" rx="{50 * sc}" ry="{12 * sc}"/><ellipse cx="{cx + 22 * sc}" cy="{cy - 9 * sc}" rx="{28 * sc}" ry="{13 * sc}"/></g>'
     o += '<path d="M0 170 L70 100 L130 140 L230 50 L330 132 L410 80 L490 120 L580 40 L680 120 L760 76 L850 128 L930 60 L1000 110 V260 H0 Z" fill="#6c7a8c"/>'
     for x, y in [(230, 50), (580, 40), (930, 60), (410, 80), (760, 76), (70, 100)]:
         o += f'<path d="M{x} {y} L{x - 18} {y + 16} L{x - 7} {y + 12} L{x} {y + 18} L{x + 9} {y + 11} L{x + 18} {y + 15} Z" fill="#f1f3f5"/>'
-    o += '<path d="M0 200 Q150 150 300 190 T620 180 T1000 170 V300 H0 Z" fill="#55743f"/>'
+    hills = {'summer': '#55743f', 'autumn': '#7d7a3a', 'winter': '#c9d4de'}[SEASON]
+    o += f'<path d="M0 200 Q150 150 300 190 T620 180 T1000 170 V300 H0 Z" fill="{hills}"/>'
     if coast:
         o += '<path d="M0 300 Q500 228 1000 215 V640 H0 Z" fill="url(#sea)"/>'
         for _ in range(40):
@@ -425,7 +463,8 @@ def backdrop(coast):
             if y > 600 - (x - 520) * 0.15 or (y < 380 and x < 700): pass
             o += f'<path d="M{x:.0f} {y:.0f} q7 -4 14 0 t14 0" stroke="#a9cbe0" stroke-width="1.6" fill="none" opacity=".6" stroke-linecap="round"/>'
     else:
-        o += '<path d="M0 260 Q500 210 1000 250 V640 H0 Z" fill="#4c6a33"/>'
+        low = {'summer': '#4c6a33', 'autumn': '#6c6430', 'winter': '#b7c5d2'}[SEASON]
+        o += f'<path d="M0 260 Q500 210 1000 250 V640 H0 Z" fill="{low}"/>'
     # Forest behind the ground
     for q in range(46):
         x = 10 + q * 22 + rnd.uniform(-6, 6)
@@ -442,29 +481,46 @@ def backdrop(coast):
         tt = (q + .5) / 12
         x0 = l[0] + (b[0] - l[0]) * tt; y0 = l[1] + (b[1] - l[1]) * tt
         o += f'<path d="M{x0:.0f} {y0 + 12:.0f} l{rnd.uniform(14, 30):.0f} {rnd.uniform(4, 14):.0f}" stroke="#3a2818" stroke-width="1" opacity=".5"/>'
-    o += f'<path d="M{t[0]} {t[1]} L{r[0]} {r[1]} L{b[0]} {b[1]} L{l[0]} {l[1]} Z" fill="url(#grass)" stroke="{INK}" stroke-width="1.5"/>'
+    o += f'<path d="M{l[0]} {l[1]} L{b[0]} {b[1]} L{b[0]} {b[1] + drop} L{l[0]} {l[1] + drop * .6} Z M{b[0]} {b[1]} L{r[0]} {r[1]} L{r[0]} {r[1] + drop * .6} L{b[0]} {b[1] + drop} Z" fill="#000" filter="url(#grain)"/>'
+    top = f'M{t[0]} {t[1]} L{r[0]} {r[1]} L{b[0]} {b[1]} L{l[0]} {l[1]} Z'
+    o += f'<path d="{top}" fill="url(#grass)" stroke="{INK}" stroke-width="1.5"/>'
+    o += f'<path d="{top}" fill="#000" filter="url(#blotch)"/><path d="{top}" fill="#000" filter="url(#light)"/><path d="{top}" fill="#000" filter="url(#grain)" opacity=".35"/>'
     # Village yard inside the ring, roads to the gate and out to the corners
     R = RING
     o += f'<path d="M{R["top"][0]} {R["top"][1]} L{R["right"][0]} {R["right"][1]} L{R["bottom"][0]} {R["bottom"][1]} L{R["left"][0]} {R["left"][1]} Z" fill="url(#yardg)" opacity=".75"/>'
-    road = '#b89c66'
+    road = '#b89c66' if SEASON != 'winter' else '#b9ad9a'
     o += f'<path d="M500 360 L500 585 M500 360 Q330 330 120 345 M500 360 Q680 330 900 345 M500 360 L500 210" stroke="{road}" stroke-width="16" fill="none" stroke-linecap="round" opacity=".9"/>'
     o += f'<path d="M500 360 L500 585 M500 360 Q330 330 120 345 M500 360 Q680 330 900 345 M500 360 L500 210" stroke="#a68a55" stroke-width="2" stroke-dasharray="3 9" fill="none" opacity=".8"/>'
     for _ in range(120):  # grass tufts on the ground
         x, y = rnd.uniform(40, 960), rnd.uniform(110, 570)
         if abs(x - 500) / 485 + abs(y - 340) / 245 > .95: continue
-        o += f'<path d="M{x - 3:.0f} {y:.0f} l1.5 -5 M{x:.0f} {y:.0f} v-6 M{x + 3:.0f} {y:.0f} l-1.5 -5" stroke="#5d7d33" stroke-width="1.2" fill="none" stroke-linecap="round"/>'
+        tuft = {'summer': '#5d7d33', 'autumn': '#7d6a2e', 'winter': '#9fb0bf'}[SEASON]
+        o += f'<path d="M{x - 3:.0f} {y:.0f} l1.5 -5 M{x:.0f} {y:.0f} v-6 M{x + 3:.0f} {y:.0f} l-1.5 -5" stroke="{tuft}" stroke-width="1.2" fill="none" stroke-linecap="round"/>'
+    # Birches and rowans among the spruces: green in summer, gold and red in autumn, bare in winter
+    lrnd = random.Random(17)
+    for (x, y) in [(40, 300), (95, 290), (905, 300), (960, 330), (300, 170), (700, 175), (380, 150), (620, 140), (180, 250), (820, 255)]:
+        if coast and x > 600 and y > 250: continue
+        col = {'summer': lrnd.choice(['#6f9a3c', '#7fa847']), 'autumn': lrnd.choice(['#d9a13a', '#c4532c', '#e0b84a']), 'winter': ''}[SEASON]
+        o += leafy(x, y, lrnd.uniform(.9, 1.2), col)
     for (x, y) in [(60, 320), (940, 320), (520, 120), (470, 118), (80, 368), (930, 372)]:
         o += f'<g transform="translate({x} {y})">{tree(0, 0, 1.0)}</g>'
+    if SEASON == 'winter':
+        o = o.replace('fill="#f1f3f5"', 'fill="#ffffff"')
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid slice"><defs>{d}</defs>{o}</svg>\n'
-    open(os.path.join(OUT, f'village-iso-{"coast" if coast else "inland"}.svg'), 'w').write(svg)
+    open(os.path.join(OUT, f'village-iso-{"coast" if coast else "inland"}-{SEASON}.svg'), 'w').write(svg)
 
-backdrop(False)
-backdrop(True)
+def write_buildings(name):
+    out = ['<svg xmlns="http://www.w3.org/2000/svg">', '<!-- Runriket village buildings, isometric, three stages each. Made by tools/make-buildings.py. -->']
+    for k, body in B.items():
+        vb = '0 0 1000 640' if k.startswith('wall') else '-130 -200 260 270'
+        out.append(f'<symbol id="{k}" viewBox="{vb}" overflow="visible">{body}</symbol>')
+    out.append('</svg>')
+    open(os.path.join(OUT, name), 'w').write('\n'.join(out) + '\n')
+    print(name, len(B), 'symbols,', sum(len(b) for b in B.values()) // 1024, 'KB')
 
-out = ['<svg xmlns="http://www.w3.org/2000/svg">', '<!-- Runriket village buildings, isometric, three stages each. Made by tools/make-buildings.py. -->']
-for k, body in B.items():
-    vb = '0 0 1000 640' if k.startswith('wall') else '-130 -200 260 270'
-    out.append(f'<symbol id="{k}" viewBox="{vb}" overflow="visible">{body}</symbol>')
-out.append('</svg>')
-open(os.path.join(OUT, 'buildings.svg'), 'w').write('\n'.join(out) + '\n')
-print(len(B), 'symbols,', sum(len(b) for b in B.values()) // 1024, 'KB')
+for SEASON in ('summer', 'autumn', 'winter'):
+    backdrop(False)
+    backdrop(True)
+    if SEASON != 'autumn':
+        build_all()
+        write_buildings('buildings.svg' if SEASON == 'summer' else 'buildings-winter.svg')

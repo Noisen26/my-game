@@ -343,3 +343,9 @@ button.danger { border-color: var(--red); color: #ffb4a3; }
 .mv .crown { fill: #e0b43c; stroke: #24180e; stroke-width: 4; }
 .legend .fl { display: inline-block; width: 12px; height: 9px; border: 1px solid #24180e; vertical-align: middle; background: #e9dcc0; }
 .legend .fl.own { background: #e0b43c; } .legend .fl.ally { background: #6c9a45; } .legend .fl.pact { background: #3f6fa8; } .legend .fl.war { background: #b8432f; }
+.scene .walker .shade { fill: rgba(0, 0, 0, .28); }
+.scene .bird { fill: none; stroke: #2a2a33; stroke-width: 1.6; stroke-linecap: round; }
+.scene .snow circle { fill: #fff; opacity: .85; }
+.scene .lights { pointer-events: none; mix-blend-mode: screen; }
+.scene.night .lights { opacity: 1; } .scene.dusk .lights { opacity: .7; }
+.scene.winter.day .tint { fill: #cfe0ff; opacity: .08; }
